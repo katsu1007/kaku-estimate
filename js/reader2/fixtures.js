@@ -1,0 +1,57 @@
+/* 新しい読み取り：衛生器具を形で見分ける（画面に触らない）。
+ * 壁・便器・小便器が全部1つのレイヤーに描いてある図面では、今の読み取りはレイヤーごと「壁」と見て、器具を1つも拾えない。
+ * ここでは、壁のまとまりだけを使うと決めた図面（lines.js の wallOnly）で、そのレイヤーの小さい曲線の形だけを見る。
+ *   ents   [{ k:'line'|'arc'|'circle'|'poly', ly, a, b, c, r, pts, closed }]（mm）
+ *   layers 使うレイヤーの名前の一覧
+ *   faces  [{ i, name, area, poly }]（m）
+ *   walls  [[x1, y1, x2, y2], …]（m。壁のまとまりの線。背中がどちらの壁に付いているかを決めるのに使う）
+ * 戻り：[{ t, b:[x0,y0,x1,y1], back:'N'|'E'|'S'|'W'|'', out:null }]。便所らしい場所に無い小便器・洗面の形は 'unknown'（判定保留） */
+const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+const WET = /便所|トイレ|化粧|洗面|手洗|WC|W\.C|SK|掃除|男子|女子|多目的|湯沸|給湯/i;
+
+export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } = {}) {
+  const LY = new Set(layers), it = [], drains = [], bowls = [];
+  ents.forEach(e => {
+    if (!e || !LY.has(e.ly || '') || e.dash) return;
+    if (e.k === 'circle' && !e.ell) { const c = [e.c[0] / 1000, e.c[1] / 1000], r = e.r / 1000; if (r >= 0.01 && r <= 0.06) drains.push({ c, r }); else if (r >= 0.15 && r <= 0.28) bowls.push([c[0] - r, c[1] - r, c[0] + r, c[1] + r]); return; }
+    let P = e.k === 'line' ? [e.a, e.b] : e.k === 'arc' || e.k === 'poly' ? e.pts : e.ell; if (!P || P.length < 2) return;
+    P = P.map(p => [p[0] / 1000, p[1] / 1000]); if (e.k === 'arc' && e.r >= 450 && Math.abs(e.sweep || 0) > 45) return;   // 扉
+    const b = [Math.min(...P.map(p => p[0])), Math.min(...P.map(p => p[1])), Math.max(...P.map(p => p[0])), Math.max(...P.map(p => p[1]))];
+    if (Math.max(b[2] - b[0], b[3] - b[1]) > 0.75) return;                                                     // 壁・長い線
+    const slant = e.k === 'line' && b[2] - b[0] > 0.002 && b[3] - b[1] > 0.002 && Math.hypot(b[2] - b[0], b[3] - b[1]) < 0.12;
+    it.push({ b, ly: e.ly, e: [P[0], P[P.length - 1]], cv: e.k === 'arc' || !!e.ell || e.k === 'poly' && P.length > 8 ? 1 : slant ? 0.5 : 0 });
+  });
+  /* 端が触れている物どうしをつなぐ（4mm 以内） */
+  const par = it.map((_, i) => i), f = i => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i]; } return i; }, cell = new Map(), T = 0.004;
+  it.forEach((o, i) => o.e.forEach(p => { const gx = Math.floor(p[0] / T), gy = Math.floor(p[1] / T);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) (cell.get((gx + dx) + ',' + (gy + dy)) || []).forEach(q => { if (it[q.i].ly === o.ly && Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) <= T) par[f(i)] = f(q.i); });
+    const k = gx + ',' + gy; if (!cell.has(k)) cell.set(k, []); cell.get(k).push({ p, i }); }));
+  const G = new Map(); it.forEach((o, i) => { const r = f(i), g = G.get(r); if (!g) G.set(r, { ly: o.ly, b: o.b.slice(), cv: o.cv, n: 1 }); else { g.b = [Math.min(g.b[0], o.b[0]), Math.min(g.b[1], o.b[1]), Math.max(g.b[2], o.b[2]), Math.max(g.b[3], o.b[3])]; g.cv += o.cv; g.n++; } });
+  /* 曲線のある形だけ残し、重なっている形（便座とふた・小便器の外と中）は、合わせて 0.9m 以下なら1つにする */
+  let S = [...G.values()].filter(g => g.cv >= 1 && Math.max(g.b[2] - g.b[0], g.b[3] - g.b[1]) <= 0.9), ch = true;
+  while (ch) { ch = false; S.sort((a, b) => a.b[0] - b.b[0]);
+    for (let i = 0; i < S.length && !ch; i++) for (let j = i + 1; j < S.length; j++) { const a = S[i], c = S[j]; if (c.b[0] > a.b[2] + 0.02) break; if (a.ly !== c.ly || c.b[1] > a.b[3] + 0.02 || a.b[1] > c.b[3] + 0.02) continue;
+      const u = [Math.min(a.b[0], c.b[0]), Math.min(a.b[1], c.b[1]), Math.max(a.b[2], c.b[2]), Math.max(a.b[3], c.b[3])]; if (Math.max(u[2] - u[0], u[3] - u[1]) > 0.9) continue;
+      a.b = u; a.cv += c.cv; a.n += c.n; S.splice(j, 1); ch = true; break; } }
+  const F = faces.filter(q => q && q.poly && q.poly.length >= 3).slice().sort((a, b) => a.area - b.area), mid = b => [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2];
+  const out = [], put = (t, b, sure) => { const c = mid(b), face = F.find(q => pip(c[0], c[1], q.poly)); out.push({ t, b: b.map(v => Math.round(v * 1000) / 1000), back: '', out: null, sure, c, face }); };
+  S.forEach(g => {
+    const w = g.b[2] - g.b[0], h = g.b[3] - g.b[1], s = Math.min(w, h), l = Math.max(w, h), k = l / (s || 1), hole = drains.some(d => d.c[0] > g.b[0] && d.c[0] < g.b[2] && d.c[1] > g.b[1] && d.c[1] < g.b[3]);
+    if (hole && s >= 0.33 && l <= 0.9) { if (k < 1.2 && l <= 0.7) put('slop', g.b, true); else if (k < 2.2) put('sink', g.b, true); }
+    else if (!hole && s >= 0.3 && s <= 0.5 && l >= 0.55 && l <= 0.85 && k >= 1.3 && g.cv >= 4) put('toilet', g.b, true);
+    else if (!hole && s >= 0.28 && l <= 0.55 && k < 1.45 && g.cv >= 5) put('urinal', g.b, false);
+  });
+  bowls.forEach(b => { const c = mid(b); if (!out.some(o => c[0] > o.b[0] && c[0] < o.b[2] && c[1] > o.b[1] && c[1] < o.b[3])) put('counter', b, false); });
+  /* 背中：40cm 以内で一番近い、器具の幅の半分以上にかかる壁の線。便器は長い向きの両端だけ見る */
+  const H = [], V = []; walls.forEach(q => { if (Math.hypot(q[2] - q[0], q[3] - q[1]) < 0.5) return; if (Math.abs(q[1] - q[3]) < 0.005) H.push([q[1], Math.min(q[0], q[2]), Math.max(q[0], q[2])]); else if (Math.abs(q[0] - q[2]) < 0.005) V.push([q[0], Math.min(q[1], q[3]), Math.max(q[1], q[3])]); });
+  const backOf = (t, b) => { const w = b[2] - b[0], h = b[3] - b[1]; let best = null;
+    [['N', H, b[3], 1, b[0], b[2]], ['S', H, b[1], -1, b[0], b[2]], ['E', V, b[2], 1, b[1], b[3]], ['W', V, b[0], -1, b[1], b[3]]].forEach(([k, L, at, sg, lo, hi]) => {
+      if (t === 'toilet' && (h > w) !== (L === H)) return;
+      L.forEach(q => { const d = (q[0] - at) * sg; if (d < -0.02 || d > 0.4 || Math.min(hi, q[2]) - Math.max(lo, q[1]) < (hi - lo) / 2) return; if (!best || d < best.d - 0.005) best = { d, k }; }); });
+    return best ? best.k : ''; };
+  const wc = out.filter(o => o.t === 'toilet');
+  return out.map(o => {
+    const ok = o.sure || (o.face && WET.test(o.face.name || '')) || wc.some(q => Math.hypot(q.c[0] - o.c[0], q.c[1] - o.c[1]) <= 6);
+    return { t: ok ? o.t : 'unknown', b: o.b, back: backOf(o.t, o.b), out: o.out };
+  });
+}

@@ -280,7 +280,10 @@ function r2lines(d, on) {
   const v = d.v2; if (!v || !v.faces) return '';
   const rs = Object.keys(v.roles || {}).map(k => `${ROLE[k] || k} ${v.roles[k].toLocaleString()}本`).join('・');
   const n1 = (d.v1 ? d.v1.faces : d.plan.faces).length, n2 = (d.v1 ? d.plan.faces : v.faces).length;
-  return `<br>壁ではなさそうな線（${rs}）を外して、区画を探し直しました：区画 ${n1} → ${n2} 個${on ? '（探し直した区画を出しています。印を外すと今までの区画に戻ります）' : '（印を付けると、探し直した区画に入れ替わります）'}${v.openDrop ? `。形が壁の線に合っていない区画 ${v.openDrop} 個は、扉の無い開口を壁から引いていません` : ''}`;
+  if (!rs) return on ? '<br>区画の角の形を直した物を出しています（印を外すと今までの区画に戻ります）' : '<br>印を付けると、区画の角の形を直した物に入れ替わります';
+  const vf = d.v1 ? (d.v1.fixtures ? d.fixtures : null) : v.fixtures, fc = {}; (vf || []).forEach(x => { fc[x.t] = (fc[x.t] || 0) + 1; });
+  const ft = vf ? `<br>器具も形で見分け直しました：${Object.entries(fc).map(([t, n]) => `${esc(FIX_NAMES[t] || t)} ${n}`).join('・')}` : '';
+  return `<br>壁ではなさそうな線（${rs}）を外して、区画を探し直しました：区画 ${n1} → ${n2} 個${on ? '（探し直した区画を出しています。印を外すと今までの区画に戻ります）' : '（印を付けると、探し直した区画に入れ替わります）'}${v.openDrop ? `。形が壁の線に合っていない区画 ${v.openDrop} 個は、扉の無い開口を壁から引いていません` : ''}${ft}`;
 }
 
 /* 新しい読み取り（試し）の切り替えと、見つけた図枠・表の数。解析の結果がある図面（JWW・DXF を読み込んだ時に作る）だけ出す */
@@ -906,6 +909,7 @@ function stepRooms(ctx) {
             try { const A1 = analyzeFrame({ segs: out.longSegs && out.longSegs.length ? out.longSegs : out.plan.segs, faces: out.plan.faces, texts: out.texts || [], fixtures: out.fixtures || [], doors: out.doorList || [] });
               const g = groupRoles({ segs: raw.segs, groups: raw.groups, texts: out.texts || [], regions: A1.regions });
               out.roles = {}; Object.keys(g.off).forEach(i => { const r = g.off[i], o = g.stats.find(x => x.gi === +i); out.roles[r] = (out.roles[r] || 0) + (o ? o.n : 0); });
+              if (g.layers) out.wallLayers = g.layers;
               return Object.keys(g.off).map(Number);
             } catch (e2) { console.warn('線の役割を見分けられませんでした', e2); return []; } } });
           orderFacesOf(res.plan); res.plan.order = 2;
@@ -924,7 +928,7 @@ function stepRooms(ctx) {
           const op2 = {}; let drop = 0;
           Object.keys(res.v2.open || {}).forEach(k => { const f = P2.faces.find(x => String(x.i) === k), runs = res.v2.open[k], g = runs.filter(r => r.ty !== 'd').reduce((t, r) => t + r.len, 0);
             const keep = f && g >= (Number(f.peri) || 0) * 0.3 ? (drop++, runs.filter(r => r.ty === 'd')) : runs; if (keep.length) op2[k] = keep; });
-          p.drawing.v2 = { faces: P2.faces, open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.fixtures || [], doors: res.doorList || [], shapes: true }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
+          p.drawing.v2 = { faces: P2.faces, ...(res.v2.fixtures ? { fixtures: res.v2.fixtures } : {}), open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.v2.fixtures || res.fixtures || [], doors: res.doorList || [], shapes: true }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${res.fixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
       } catch (err) {
@@ -951,15 +955,16 @@ function stepRooms(ctx) {
   body.addEventListener('change', e => {
     if (e.target.matches('[data-reader2]')) {
       /* 入れる：表題欄・表の中の「器具」を「器具ではない」にする（元の種類は r2 に覚える）。外す：元の種類に戻す */
-      const d = p.drawing, fxs = d.fixtures || [], on = e.target.checked;
+      const d = p.drawing, on = e.target.checked; let fxs = d.fixtures || [];
       /* 探し直した区画がある図面は、区画ごと入れ替える（今までの区画は v1 に取っておく）。区画が変わるので、この図面から作った部屋のつながりは外す */
       const swap = on ? !!(d.v2 && !d.v1) : !!d.v1;
       if (swap && p.rooms.some(r => r.src === 'plan') && !confirm('区画が入れ替わるので、この図面から作った部屋は残りますが、図面とのつながりは外れます。切り替えますか？')) { e.target.checked = !on; return; }
       if (!on) fxs.forEach(x => { if (x.r2) { if (x.t === 'other') x.t = x.r2; delete x.r2; } });
       if (swap) {
         p.rooms.forEach(r => { if (r.src === 'plan') { r.src = 'plan-old'; delete r.faces; } }); sel.clear();
-        if (on) { d.v1 = { faces: d.plan.faces, open: d.open, analysis: d.analysis }; d.plan = { ...d.plan, faces: d.v2.faces }; d.open = d.v2.open; d.analysis = d.v2.analysis; }
-        else { d.v2 = { ...d.v2, faces: d.plan.faces }; d.plan = { ...d.plan, faces: d.v1.faces }; d.open = d.v1.open; d.analysis = d.v1.analysis; delete d.v1; }
+        if (on) { d.v1 = { faces: d.plan.faces, open: d.open, analysis: d.analysis, ...(d.v2.fixtures ? { fixtures: d.fixtures } : {}) }; if (d.v2.fixtures) d.fixtures = d.v2.fixtures; d.plan = { ...d.plan, faces: d.v2.faces }; d.open = d.v2.open; d.analysis = d.v2.analysis; }
+        else { d.v2 = { ...d.v2, faces: d.plan.faces, ...(d.v1.fixtures ? { fixtures: d.fixtures } : {}) }; if (d.v1.fixtures) d.fixtures = d.v1.fixtures; d.plan = { ...d.plan, faces: d.v1.faces }; d.open = d.v1.open; d.analysis = d.v1.analysis; delete d.v1; }
+        fxs = d.fixtures || [];
       }
       const outs = (d.analysis && d.analysis.fxOut) || [];
       if (on) { p.drawing.reader = 'v2'; outs.forEach(o => { const x = fxs[o.k]; if (x && x.t === o.t && !x.edited) { x.r2 = x.t; x.t = 'other'; } }); }

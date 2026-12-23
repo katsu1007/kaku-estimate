@@ -3,6 +3,9 @@
  * 読み取りの精度を変えないため、前のKAKUのコードには手を入れない（テスト図面22枚と実図面で同じ結果になることを確かめてある）。
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
+import { facePoly } from './reader2/outline.js';
+import { findFixtures } from './reader2/fixtures.js';
+
 let readerPromise = null;
 export function getReader() {
   if (readerPromise) return readerPromise;
@@ -73,9 +76,11 @@ export async function readWithFixtures(file, opt = {}) {
         const raw = JSON.parse(E.eval(`(()=>{const M=rgM(),ix=new Map(RG.groups.map((g,i)=>[g.key,i])),q=v=>Math.round(v*1000)/1000;
           return JSON.stringify({groups:RG.groups.map(g=>({layer:g.layer,on:!!g.on})),segs:RG.segs.map(s=>{const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M),i=ix.get(gkey(s));return [q(a[0]),q(a[1]),q(b[0]),q(b[1]),i==null?-1:i]})})})()`));
         const off = (opt.regroup(out, raw) || []).filter(i => raw.groups[i] && raw.groups[i].on);
-        if (off.length) {
-          E.__kxOff = off;
-          E.eval(`(()=>{const keep=RG.groups.map(g=>g.on);try{window.__kxOff.forEach(i=>{RG.groups[i].on=false});rgCompute();window.__kxP2=KakuEngine.plan()}finally{RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}})()`);
+        {
+          /* 外すまとまりが無い時は、区画は探し直さずに、形（角が斜めに切れる所）だけ作り直す */
+          E.__kxOff = off; E.__kxPoly = facePoly;
+          E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0;try{if(re){window.__kxOff.forEach(i=>{RG.groups[i].on=false});rgCompute()}
+            window.rgFacePoly=f=>window.__kxPoly(RG&&RG.grid,f)||fp(f);window.__kxP2=KakuEngine.plan()}finally{window.rgFacePoly=fp;if(re){RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}}})()`);
           const P2 = E.__kxP2; E.__kxP2 = null;
           if (P2 && P2.faces && P2.faces.length) {
             W.__kxP2 = P2;
@@ -85,6 +90,18 @@ export async function readWithFixtures(file, opt = {}) {
               return JSON.stringify({open,faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])}))})})()`));
             W.__kxP2 = null;
             out.v2 = { faces: R2.faces, open: R2.open, off };
+            /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
+            if (out.wallLayers) {
+              try {
+                const buf = await file.arrayBuffer(); let D;
+                if (/\.dxf$/i.test(file.name)) { let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { t = new TextDecoder('shift_jis').decode(buf); } D = G('KE_parseDXF')(t); }
+                else D = await G('KE_parseJWW')(buf, { blocks: true });
+                G('KE_scaleUnits')(D);
+                const gone = new Set(off), walls = raw.segs.filter(s => s[4] >= 0 && raw.groups[s[4]].on && !gone.has(s[4]));
+                const fx = findFixtures({ ents: D.ents, layers: out.wallLayers, faces: out.v2.faces, walls });
+                if (fx.length) out.v2.fixtures = fx;
+              } catch (e) { console.warn('器具の見分け直しに失敗', e); }
+            }
           }
         }
       } catch (e) { console.warn('区画の探し直しに失敗', e); }

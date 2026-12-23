@@ -194,3 +194,36 @@ test('探し直した区画の印：外まわりの輪と細い帯は保留。�
   const M = shapeMarks([box(0, 0, 0, 10, 8), box(1, 1, 1, 9, 7), box(2, 1.2, 5.5, 2.4, 7), box(3, 2.6, 5.5, 3.8, 7), box(4, 0, 9, 6, 9.3)]);
   assert.equal(M[0].type, 'ring'); assert.equal(M[4].type, 'strip'); assert.equal(M[1], undefined); assert.equal(M[2], undefined);
 });
+
+/* 壁のまとまり・区画の形・器具の形（0530 の図面で見つけた原因ごとの確かめ。図面そのものは入れない） */
+import { wallOnly } from '../js/reader2/lines.js';
+import { tidyLoop } from '../js/reader2/outline.js';
+import { findFixtures } from '../js/reader2/fixtures.js';
+const wallSet = () => {
+  const segs = [];
+  for (let i = 0; i < 12; i++) segs.push([0, i * 3, 4, i * 3, 0], [0, i * 3 + 0.1, 4, i * 3 + 0.1, 0]);      // 0：2本線の壁
+  for (let i = 0; i < 3000; i++) segs.push([20 + i * 0.01, 1, 20 + i * 0.01 + 0.05, 1.04, 1]);               // 1：細かい線（机と椅子）
+  for (let i = 0; i < 3; i++) segs.push([10, i * 3, 14, i * 3, 2], [10, i * 3 + 0.1, 14, i * 3 + 0.1, 2]);   // 2：別のまとまりの間仕切り
+  for (let i = 0; i < 9; i++) segs.push([0, 50 + i, 4, 50 + i, 3]);                                          // 3：1本線（説明の線）
+  return segs;
+};
+test('壁のまとまり：名前ではなく2本線で見分ける。机と椅子の「壁」レイヤーは残さない', () => {
+  const g = [{ on: true, layer: 'データ' }, { on: true, layer: '壁' }, { on: true, layer: '部屋' }, { on: true, layer: '説明' }];
+  assert.deepEqual([...wallOnly(wallSet(), g)].sort(), [0, 2]);
+  assert.equal(wallOnly(wallSet().filter(s => s[4] !== 1), g), null);                                        // 細かい線が混ざっていない図面では何もしない
+});
+test('区画の形：1マスの段の隣にある本当の角を消さない', () => {
+  const cor = [[0, 0], [100, 0], [100, 60], [40, 60], [40, 61], [12, 61], [12, 100], [0, 100]], raw = [];
+  cor.forEach((a, i) => { const b = cor[(i + 1) % cor.length], n = Math.abs(b[0] - a[0]) + Math.abs(b[1] - a[1]); for (let k = 0; k < n; k++) raw.push([a[0] + (b[0] - a[0]) / n * k, a[1] + (b[1] - a[1]) / n * k]); });
+  const P = tidyLoop(raw);
+  P.forEach((a, i) => { const b = P[(i + 1) % P.length]; assert.ok(a[0] === b[0] || a[1] === b[1], '斜めの辺がない'); });
+  assert.equal(P.length, 6);
+});
+test('器具の形：流し・SK・便所の外の丸は判定保留', () => {
+  const L = (x0, y0, x1, y1) => ({ k: 'line', ly: 'A', a: [x0, y0], b: [x1, y1] }), arc = (cx, cy, r, a0) => ({ k: 'arc', ly: 'A', c: [cx, cy], r, sweep: 90, pts: [0, 45, 90].map(d => [cx + r * Math.cos((a0 + d) * Math.PI / 180), cy + r * Math.sin((a0 + d) * Math.PI / 180)]) });
+  const rr = (x, y, w, h) => { const r = 50; return [L(x + r, y, x + w - r, y), L(x + w, y + r, x + w, y + h - r), L(x + r, y + h, x + w - r, y + h), L(x, y + r, x, y + h - r), arc(x + r, y + r, r, 180), arc(x + w - r, y + r, r, 270), arc(x + w - r, y + h - r, r, 0), arc(x + r, y + h - r, r, 90), { k: 'circle', ly: 'A', c: [x + w / 2, y + 100], r: 30 }]; };
+  const ents = [...rr(0, 0, 440, 700), ...rr(2000, 0, 500, 470), { k: 'circle', ly: 'A', c: [9000, 9000], r: 230 }, { k: 'circle', ly: 'B', c: [5000, 5000], r: 230 }];
+  const R = findFixtures({ ents, layers: ['A'], faces: [], walls: [[-1, -0.05, 4, -0.05]] });
+  assert.deepEqual(R.map(x => x.t).sort(), ['sink', 'slop', 'unknown']);
+  assert.equal(R.find(x => x.t === 'sink').back, 'S');
+});

@@ -34,7 +34,12 @@ export function shapeMarks(faces, marks = {}) {
 export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false } = {}) {
   const J = joinTexts(texts);
   const A = analyzeFrame({ segs, faces, texts: J.texts, fixtures, doors });
-  if (shapes) { const M = shapeMarks(faces, A.marks); Object.assign(A.marks, M); A.stats.hold += Object.keys(M).length; A.stats.shapes = Object.keys(M).length; }
+  if (shapes) { const M = shapeMarks(faces, A.marks); Object.assign(A.marks, M); A.stats.hold += Object.keys(M).length; A.stats.shapes = Object.keys(M).length;
+    /* 小さい切れ端：1.3㎡ 未満で、部屋の名前も器具もドアも無い区画（窓のくぼみ・壁の中・柱の横など） */
+    const near = (p, P) => P.some((a, i) => { const b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t) < 0.15; });
+    faces.forEach(f => { if (!f || !f.poly || f.name || A.marks[f.i] || !(f.area < 1.3)) return;
+      if (J.texts.some(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly)) || fixtures.some(x => x && x.b && x.t !== 'other' && pip((x.b[0] + x.b[2]) / 2, (x.b[1] + x.b[3]) / 2, f.poly)) || doors.some(d => d && (d.m || d.c) && (pip(...(d.m || d.c), f.poly) || near(d.c || d.m, f.poly)))) return;
+      A.marks[f.i] = { s: 'hold', type: 'small', why: '小さい区画で、部屋の名前・器具・ドアが見つかりません（窓のくぼみや壁の中かもしれません）' }; A.stats.hold++; A.stats.small = (A.stats.small || 0) + 1; }); }
   const kinds = {}; J.texts.forEach(t => { const k = classify(t.t); kinds[k] = (kinds[k] || 0) + 1; });
   /* 名前の提案：印の無い・名前の無い区画に、部屋らしい文字が直に（中の小さい区画に入らずに）1〜2種類あれば */
   const names = {}, rooms = J.texts.filter(t => classify(t.t) === 'room');
