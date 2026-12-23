@@ -227,3 +227,12 @@ test('器具の形：流し・SK・便所の外の丸は判定保留', () => {
   assert.deepEqual(R.map(x => x.t).sort(), ['sink', 'slop', 'unknown']);
   assert.equal(R.find(x => x.t === 'sink').back, 'S');
 });
+test('洗面台：1つの台に並んだボウルは1台。仕切りがある・壁1本だけの時は別々', () => {
+  const L = (x0, y0, x1, y1) => ({ k: 'line', ly: 'A', a: [x0, y0], b: [x1, y1] }), C = (x, y) => ({ k: 'circle', ly: 'A', c: [x, y], r: 230 });
+  const run = (...e) => findFixtures({ ents: [C(400, 300), C(1200, 300), ...e], layers: ['A'], faces: [{ i: 1, name: '便所', area: 9, poly: [[-1, -1], [3, -1], [3, 3], [-1, 3]] }] });
+  const back = L(-500, 0, 2500, 0), front = L(0, 600, 1650, 600);
+  const one = run(back, front);
+  assert.equal(one.length, 1); assert.equal(one[0].t, 'counter'); assert.equal(one[0].bowls, 2); assert.deepEqual(one[0].b, [0, 0, 1.65, 0.6]);
+  assert.equal(run(back, front, L(800, 0, 800, 600)).length, 2);
+  assert.equal(run(back).length, 2);
+});

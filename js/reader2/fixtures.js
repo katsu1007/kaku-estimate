@@ -5,18 +5,19 @@
  *   layers 使うレイヤーの名前の一覧
  *   faces  [{ i, name, area, poly }]（m）
  *   walls  [[x1, y1, x2, y2], …]（m。壁のまとまりの線。背中がどちらの壁に付いているかを決めるのに使う）
- * 戻り：[{ t, b:[x0,y0,x1,y1], back:'N'|'E'|'S'|'W'|'', out:null }]。便所らしい場所に無い小便器・洗面の形は 'unknown'（判定保留） */
+ * 戻り：[{ t, b:[x0,y0,x1,y1], back:'N'|'E'|'S'|'W'|'', out:null, bowls? }]（bowls：1台に並んだボウルの数。2つ以上の時だけ）。便所らしい場所に無い小便器・洗面の形は 'unknown'（判定保留） */
 const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
 const WET = /便所|トイレ|化粧|洗面|手洗|WC|W\.C|SK|掃除|男子|女子|多目的|湯沸|給湯/i;
 
 export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } = {}) {
-  const LY = new Set(layers), it = [], drains = [], bowls = [];
+  const LY = new Set(layers), it = [], drains = [], bowls = [], longs = [];
   ents.forEach(e => {
     if (!e || !LY.has(e.ly || '') || e.dash) return;
     if (e.k === 'circle' && !e.ell) { const c = [e.c[0] / 1000, e.c[1] / 1000], r = e.r / 1000; if (r >= 0.01 && r <= 0.06) drains.push({ c, r }); else if (r >= 0.15 && r <= 0.28) bowls.push([c[0] - r, c[1] - r, c[0] + r, c[1] + r]); return; }
     let P = e.k === 'line' ? [e.a, e.b] : e.k === 'arc' || e.k === 'poly' ? e.pts : e.ell; if (!P || P.length < 2) return;
     P = P.map(p => [p[0] / 1000, p[1] / 1000]); if (e.k === 'arc' && e.r >= 450 && Math.abs(e.sweep || 0) > 45) return;   // 扉
     const b = [Math.min(...P.map(p => p[0])), Math.min(...P.map(p => p[1])), Math.max(...P.map(p => p[0])), Math.max(...P.map(p => p[1]))];
+    if (e.k === 'line' && Math.max(b[2] - b[0], b[3] - b[1]) >= 0.3) longs.push(b);                             // 洗面台の台の線を探すのに使う
     if (Math.max(b[2] - b[0], b[3] - b[1]) > 0.75) return;                                                     // 壁・長い線
     const slant = e.k === 'line' && b[2] - b[0] > 0.002 && b[3] - b[1] > 0.002 && Math.hypot(b[2] - b[0], b[3] - b[1]) < 0.12;
     it.push({ b, ly: e.ly, e: [P[0], P[P.length - 1]], cv: e.k === 'arc' || !!e.ell || e.k === 'poly' && P.length > 8 ? 1 : slant ? 0.5 : 0 });
@@ -41,7 +42,28 @@ export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } 
     else if (!hole && s >= 0.3 && s <= 0.5 && l >= 0.55 && l <= 0.85 && k >= 1.3 && g.cv >= 4) put('toilet', g.b, true);
     else if (!hole && s >= 0.28 && l <= 0.55 && k < 1.45 && g.cv >= 5) put('urinal', g.b, false);
   });
-  bowls.forEach(b => { const c = mid(b); if (!out.some(o => c[0] > o.b[0] && c[0] < o.b[2] && c[1] > o.b[1] && c[1] < o.b[3])) put('counter', b, false); });
+  /* 1つの台に並んだボウルは、洗面台1台にまとめる（0530 の1階で、ボウル2つの洗面化粧台1台を2台と数えていた）。
+   * 台と見るのは、並んだボウルの手前と奥の両方（20cm 以内）に、全部のボウルにかかる線があり、ボウルの間に仕切りの線が無い時だけ。
+   * 奥の壁1本だけでは、壁に別々に付いた洗面器かもしれないのでまとめない */
+  const tableOf = (a, c) => {
+    for (const [u, v] of [[0, 1], [1, 0]]) {                                                                 // u：並ぶ向き、v：奥行の向き
+      if (Math.abs(mid(a)[v] - mid(c)[v]) > 0.05) continue;
+      const lo = Math.min(a[u], c[u]), hi = Math.max(a[u + 2], c[u + 2]), v0 = Math.min(a[v], c[v]), v1 = Math.max(a[v + 2], c[v + 2]), g0 = Math.min(a[u + 2], c[u + 2]), g1 = Math.max(a[u], c[u]);
+      if (g1 - g0 > 1.2) continue;
+      const along = longs.filter(q => q[v + 2] - q[v] < 0.005 && q[u] <= lo && q[u + 2] >= hi);
+      const L = along.filter(q => q[v] <= v0 && q[v] >= v0 - 0.2).sort((p, q) => q[v] - p[v])[0], R = along.filter(q => q[v] >= v1 && q[v] <= v1 + 0.2).sort((p, q) => p[v] - q[v])[0];
+      if (!L || !R || longs.some(q => q[u + 2] - q[u] < 0.005 && q[u] > g0 - 0.02 && q[u] < g1 + 0.02 && Math.min(q[v + 2], v1) - Math.max(q[v], v0) > (v1 - v0) / 2)) continue;
+      const t = []; t[u] = Math.max(L[u], R[u]); t[u + 2] = Math.min(L[u + 2], R[u + 2]); t[v] = L[v]; t[v + 2] = R[v]; return t;
+    }
+    return null;
+  };
+  const tables = [];
+  for (let i = 0; i < bowls.length; i++) for (let j = i + 1; j < bowls.length; j++) {
+    const t = tableOf(bowls[i], bowls[j]); if (!t) continue;
+    const g = tables.find(q => q.m.has(i) || q.m.has(j)); if (g) { g.m.add(i); g.m.add(j); } else tables.push({ b: t, m: new Set([i, j]) });
+  }
+  const used = new Set(); tables.forEach(g => { g.m.forEach(i => used.add(i)); put('counter', g.b, false); out[out.length - 1].bowls = g.m.size; });
+  bowls.forEach((b, i) => { if (used.has(i)) return; const c = mid(b); if (!out.some(o => c[0] > o.b[0] && c[0] < o.b[2] && c[1] > o.b[1] && c[1] < o.b[3])) put('counter', b, false); });
   /* 背中：40cm 以内で一番近い、器具の幅の半分以上にかかる壁の線。便器は長い向きの両端だけ見る */
   const H = [], V = []; walls.forEach(q => { if (Math.hypot(q[2] - q[0], q[3] - q[1]) < 0.5) return; if (Math.abs(q[1] - q[3]) < 0.005) H.push([q[1], Math.min(q[0], q[2]), Math.max(q[0], q[2])]); else if (Math.abs(q[0] - q[2]) < 0.005) V.push([q[0], Math.min(q[1], q[3]), Math.max(q[1], q[3])]); });
   const backOf = (t, b) => { const w = b[2] - b[0], h = b[3] - b[1]; let best = null;
@@ -52,6 +74,6 @@ export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } 
   const wc = out.filter(o => o.t === 'toilet');
   return out.map(o => {
     const ok = o.sure || (o.face && WET.test(o.face.name || '')) || wc.some(q => Math.hypot(q.c[0] - o.c[0], q.c[1] - o.c[1]) <= 6);
-    return { t: ok ? o.t : 'unknown', b: o.b, back: backOf(o.t, o.b), out: o.out };
+    return { t: ok ? o.t : 'unknown', b: o.b, back: backOf(o.t, o.b), out: o.out, ...(o.bowls ? { bowls: o.bowls } : {}) };
   });
 }
