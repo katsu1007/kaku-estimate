@@ -422,3 +422,12 @@ test('扉の板の線：軸から出て、円弧の端に届く線だけ', () =>
   const d = [{ c: [0, 0], m: [0.5657, 0.5657], r: 0.8 }], S = [[0, 0, 0.8, 0], [0, 0.8, 0, 0], [0, 0, 0.5, 0], [1, 1, 1.8, 1]];
   assert.deepEqual(doorLeaves(S, d), [[0, 0, 0.8, 0], [0, 0.8, 0, 0]]);
 });
+import { glassDoors, glassOpenings } from '../js/reader2/lines.js';
+test('ガラスの自動ドア：割り付けが左右対称で、真ん中に印がある所だけ。面した部屋の辺は端から端まで開口', () => {
+  const F = [[0, 0, 4, 0], [0, 0.06, 4, 0.06], [0, 0.03, 1, 0.03], [1, 0.045, 3, 0.045], [3, 0.03, 4, 0.03]], tick = [2, -0.2, 2, 0.26];
+  assert.equal(glassDoors(F).length, 0); assert.equal(glassDoors([F[0], F[1], tick]).length, 0);
+  const G = glassDoors([...F, tick]); assert.equal(G.length, 1); assert.equal(glassDoors([...F, tick], () => true, [[1, 0.1]]).length, 0); assert.equal(glassDoors([...F, tick], () => true, [[1, 1]]).length, 1); assert.deepEqual(G[0].tick, [5]);
+  const faces = [{ i: 1, poly: [[0, 0.1], [3, 0.1], [3, 0.2], [4, 0.2], [4, 3], [0, 3]] }, { i: 2, poly: [[0, -3], [4, -3], [4, -0.04], [0, -0.04]] }, { i: 3, poly: [[0, 5], [4, 5], [4, 8], [0, 8]] }];
+  const o = glassOpenings(faces, { 1: [{ ty: 'g', len: 1, a: [3, 0.2], b: [4, 0.2], n: [0, -1] }, { ty: 'd', len: 0.8, a: [4, 1], b: [4, 1.8], n: [1, 0] }] }, G);
+  assert.deepEqual(o[1].map(r => [r.ty, r.len]), [['d', 0.8], ['g', 4]]); assert.deepEqual(o[2].map(r => [r.len, r.n]), [[4, [0, 1]]]); assert.equal(o[3], undefined);
+});
