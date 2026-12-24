@@ -403,3 +403,11 @@ test('階段の進む線が通る区画：名前の無い踊り場は対象外�
   const A = analyzeAll({ faces: [box(1, 0, 2.3, 1.3, 1.2), box(2, 1.4, 2, 1.3, 1.5, '階段下物入'), box(3, -8, -6, 10, 6)], shapes: true, stairs: [[[0.6, -0.7, 0.6, 2.8], [0.6, 2.8, 2, 2.8], [2, 2.8, 2, 2.3]]] });
   assert.equal(A.marks[1].type, 'stair'); assert.equal(A.marks[2], undefined); assert.equal((A.marks[3] || {}).type === 'stair', false);
 });
+import { leaderLines } from '../js/reader2/lines.js';
+test('注記の引き出し線：矢印で終わり、根元に字がある線だけ外す。寸法線・数字だけ・字の無い矢印・壁はそのまま', () => {
+  const g = (a, k) => a.map(q => [...q, k]), arr = (x, y, d) => [[x, y, x - 0.04, y - 0.15 * d], [x, y, x + 0.04, y - 0.15 * d]];
+  const wall = g([[0, 3, 3, 3], [0, 0, 0, 3]], 0), note = g([[1.2, 3, 1.2, 2.2], ...arr(1.2, 3, 1), [1.2, 2.2, 0, 2.2]], 1), S = [...wall, ...note], t = [{ t: 'ﾄｲﾚﾌﾞｰｽ', x: 0.1, y: 2.5 }];
+  assert.deepEqual(leaderLines(S, t).sort((a, b) => a - b), [2, 3, 4, 5]);
+  assert.equal(leaderLines(S, [{ t: '1,200', x: 0.1, y: 2.5 }]).length, 0); assert.equal(leaderLines(S, [{ t: '便所', x: 5, y: 9 }]).length, 0);
+  const dim = g([[2, 0, 2, 3], ...arr(2, 3, 1), ...arr(2, 0, -1)], 1); assert.equal(leaderLines(dim, [{ t: '便所', x: 2.1, y: 1.5 }]).length, 0);
+});

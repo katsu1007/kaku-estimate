@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths } from './reader2/lines.js';
+import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths, leaderLines } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -91,7 +91,7 @@ export async function readWithFixtures(file, opt = {}) {
           E.__kxOff = off; E.__kxPoly = facePoly;
           /* 探し直す時だけ：×印の線・照明の記号と配線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
           const stairs = off.length ? stairPaths(raw.segs) : [];     // 階段の進む線（踊り場を2つに切るので外し、階段の印に使う）
-          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs), ...stairs.flatMap(q => q.hide), ...hide] : [];
+          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs), ...stairs.flatMap(q => q.hide), ...leaderLines(raw.segs, out.texts || []), ...hide] : [];
           /* 流し・洗面台・SK の場所：器具を形で見分け直す図面ではその結果、それ以外は今の読み取りの器具。傾いた図面は座標が違うので使わない */
           let ents = null, wet = out.fixtures || [];
           if (out.wallLayers) {

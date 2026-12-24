@@ -246,6 +246,28 @@ export function stairPaths(segs) {
   return out;
 }
 
+/* 注記の引き出し線：矢印で終わり、反対の端の線のそばに字がある線（「トイレブース取替」など）。部屋の区切りではないので外す（床を四角く囲んで、1つの部屋に見えることがある）。
+ * 両端が矢印の線（寸法線）と、数字だけの字は使わない。つながりは同じまとまり（レイヤー・色・線種）の線だけ、3本まで。戻り：線の番号（矢印も含む） */
+export function leaderLines(segs, texts) {
+  const T = texts.filter(t => /[ぁ-んァ-ヶｦ-ﾟ一-龠]/.test(String(t.t))); if (!T.length) return [];
+  const E = new Map(), K = (x, y) => Math.round(x * 50) + ',' + Math.round(y * 50), len = s => Math.hypot(s[2] - s[0], s[3] - s[1]);
+  segs.forEach((s, i) => { [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => { const k = K(x, y); if (!E.has(k)) E.set(k, []); E.get(k).push([i, e, x, y]); }); });
+  const at = (x, y, g) => { const o = [], a = Math.round(x * 50), b = Math.round(y * 50); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (E.get((a + i) + ',' + (b + j)) || []).forEach(q => { if (segs[q[0]][4] === g && Math.hypot(q[2] - x, q[3] - y) <= 0.01) o.push(q); }); return o; };
+  const other = (s, e) => e ? [s[0], s[1]] : [s[2], s[3]];
+  /* 矢印：線の端から後ろへ、同じ長さの短い線が両側に1本ずつ、同じくらい開く */
+  const arrow = (i, e) => { const s = segs[i], l = len(s), [x, y] = other(s, 1 - e), o = other(s, e), bx = (o[0] - x) / l, by = (o[1] - y) / l, W = [[], []];
+    at(x, y, s[4]).forEach(([j, f]) => { if (j === i) return; const q = segs[j], m = len(q); if (m < 0.04 || m > 0.4 || m > l * 0.8) return; const p = other(q, f), dx = (p[0] - x) / m, dy = (p[1] - y) / m, c = dx * bx + dy * by, z = dx * by - dy * bx; if (c < 0.7 || Math.abs(z) < 0.08) return; W[z > 0 ? 1 : 0].push([j, m, Math.abs(z)]); });
+    for (const a of W[0]) for (const b of W[1]) if (Math.abs(a[1] - b[1]) <= 0.03 && Math.abs(a[2] - b[2]) <= 0.12) return [a[0], b[0]]; return null; };
+  const near = s => { const w = s[2] - s[0], h = s[3] - s[1], l2 = w * w + h * h; return T.some(t => [0, 0.3].some(d => { const x = t.x + d, k = Math.max(0, Math.min(1, ((x - s[0]) * w + (t.y - s[1]) * h) / l2)); return Math.hypot(s[0] + w * k - x, s[1] + h * k - t.y) <= 0.4; })); };
+  const out = new Set();
+  segs.forEach((s, i) => { if (out.has(i) || len(s) < 0.15) return;
+    [0, 1].forEach(e => { const A = arrow(i, e); if (!A) return; const chain = [i]; let cur = i, f = e;
+      for (let k = 0; k < 2; k++) { const p = other(segs[cur], f), n = at(p[0], p[1], s[4]).filter(([j]) => !chain.includes(j) && !A.includes(j) && len(segs[j]) >= 0.15); if (n.length !== 1) break; cur = n[0][0]; f = n[0][1]; chain.push(cur); }
+      if (arrow(cur, 1 - f) && !(cur === i && f !== e)) return; if (!near(segs[cur])) return;
+      chain.concat(A).forEach(j => out.add(j)); }); });
+  return [...out];
+}
+
 /* 「工事対象外」と書いてある囲い（かつが決めた・2026-12-24：どの図面でも㎡から外す）：大きい×印（斜めの線2本。点線でもよい）の中に、その字がある所。
  * 戻り：[{ box: [x0, y0, x1, y1], cut: [[x1, y1, x2, y2], …] }]。box はすぐ外のカーテンなどの線（35cm 以内）まで広げる。cut は、壁が無い辺（部屋を切り分ける線。両端は近くの壁まで延ばす）
  *   segs [[x1, y1, x2, y2, …], …]（m。点線も入れる）、texts [{ t, x, y }]、kept 壁として使っている線か(線, 番号) */
