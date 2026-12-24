@@ -81,6 +81,8 @@
 1. `ios/project.yml` の `CURRENT_PROJECT_VERSION` を1つ上げる
 2. `sh tools/pack-ios.sh`（`kaku-ios.zip` ができる）
 3. コミットして push → GitHub Actions の「Build KAKU IPA」が IPA を作って release `ipa-latest` に出す（`gh run list --workflow build-ipa.yml` で確認）
+   - 組み立てる Mac は `macos-15-intel`（2026-12-24 に変えた。`macos-15`＝arm64 は混んでいて、7回頼んでも順番が回ってこなかった）。準備に約9分かかる
+   - 出来た IPA の Info.plist の番号は `1`／`1.0` のままで、`CURRENT_PROJECT_VERSION` が入っていない（前の版も同じ。まだ直していない）。新しいかどうかは中の `web/` を main と比べて確かめる
 
 ## 残り（2026-11-15 時点）
 
