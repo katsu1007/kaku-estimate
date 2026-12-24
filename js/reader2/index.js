@@ -59,6 +59,20 @@ export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], d
       if ((A.marks[f.i] || {}).s === 'hold') { A.stats.hold--; if (A.marks[f.i].type === 'small') A.stats.small--; }
       A.marks[f.i] = { s: 'out', type: k, why: { stair: '階段室です', ev: 'エレベーターです', ps: 'PS・EPS（配管・電気の通り道）です' }[k] + '（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
     });
+    /* 上下の階で同じ場所：PS・EPS・階段・EV は上から下まで通っているので、ほかの階で見つかった物と同じ位置・同じ大きさの、名前も器具も無い区画も対象外（かつが決めた・2026-12-24）。
+     * 1枚に並べて描いた階どうしのずれは、ほかの区画も同じずれで3つ以上重なる時だけ本物と見る */
+    const box = f => { const xs = f.poly.map(q => q[0]), ys = f.poly.map(q => q[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+    const B = P.filter(f => f.area >= 1.3).map(f => ({ f, b: box(f) })), near = (a, b, dx, dy, tol) => Math.abs(a[0] + dx - b[0]) <= tol && Math.abs(a[1] + dy - b[1]) <= tol && Math.abs(a[2] + dx - b[2]) <= tol && Math.abs(a[3] + dy - b[3]) <= tol;
+    const src = B.filter(q => ['ps', 'stair', 'ev'].includes((A.marks[q.f.i] || {}).type)), memo = new Map();
+    const same = (dx, dy) => { const key = Math.round(dx * 5) + ',' + Math.round(dy * 5); if (!memo.has(key)) memo.set(key, B.filter(a => B.some(b => b !== a && near(a.b, b.b, dx, dy, 0.25))).length); return memo.get(key); };
+    B.forEach(q => {
+      if (q.f.name || A.marks[q.f.i] || q.f.area > 40) return;
+      if (J.texts.some(t => classify(t.t) === 'room' && pip(t.x, t.y, q.f.poly)) || fixtures.some(x => x && x.b && x.t !== 'other' && (x.b[0] + x.b[2]) / 2 > q.b[0] && (x.b[0] + x.b[2]) / 2 < q.b[2] && (x.b[1] + x.b[3]) / 2 > q.b[1] && (x.b[1] + x.b[3]) / 2 < q.b[3])) return;
+      const m = src.find(a => { const w = a.b[2] - a.b[0], h = a.b[3] - a.b[1], W = q.b[2] - q.b[0], H = q.b[3] - q.b[1]; if (Math.abs(w - W) > 0.25 || Math.abs(h - H) > 0.25) return false;
+        const dx = q.b[0] - a.b[0], dy = q.b[1] - a.b[1]; return Math.hypot(dx, dy) > 5 && same(dx, dy) - 1 >= 3; });
+      if (!m) return; const k = A.marks[m.f.i].type;
+      A.marks[q.f.i] = { s: 'out', type: k, why: 'ほかの階の同じ場所が' + { stair: '階段室', ev: 'エレベーター', ps: 'PS・EPS' }[k] + 'です（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
+    });
   }
   const kinds = {}; J.texts.forEach(t => { const k = classify(t.t); kinds[k] = (kinds[k] || 0) + 1; });
   /* 名前の提案：印の無い・名前の無い区画に、部屋らしい文字が直に（中の小さい区画に入らずに）1〜2種類あれば */

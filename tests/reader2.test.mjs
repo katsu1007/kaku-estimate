@@ -284,3 +284,9 @@ test('流しの下：穴の抜けた台も湯沸室に入れる。壁の向こ�
   makeHooks({ wet: [{ t: 'sink', b: [2.25, 0.6, 2.65, 1.3] }] }).join({ lab, W, H, c, ox: 0, oy: 0, cnt, edge: [0, 150, 80, 116, 36, 160], root, parent, isOut: () => false, texts: [{ t: '倉庫', x: 1, y: 1 }, { t: '湯沸室', x: 4, y: 1 }] });
   assert.equal(root(3), 5); assert.equal(root(4), 5); assert.equal(root(2), 2); assert.equal(root(1), 1);
 });
+test('上下の階で同じ場所：ほかの階が PS なら、文字の無い所も対象外。場所が違う同じ大きさの部屋は触らない', () => {
+  const R = (i, x, y, w, h, name = '') => ({ i, name, area: w * h, poly: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+  const plan = (n, x) => [R(n, x, 0, 6, 5, '事務室'), R(n + 1, x + 7, 0, 3, 5, '倉庫'), R(n + 2, x, 6, 4, 3, '会議室'), R(n + 3, x + 5, 6, 1, 1.5)];
+  const A = analyzeAll2({ shapes: true, faces: [...plan(1, 0), ...plan(11, 45), R(20, 8, 6, 1, 1.5)], texts: [{ t: 'PS', x: 50.2, y: 7 }] });
+  assert.equal(A.marks[14].type, 'ps'); assert.equal(A.marks[4].type, 'ps'); assert.equal(A.marks[20], undefined);
+});
