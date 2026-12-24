@@ -306,3 +306,22 @@ test('壁と同じレイヤーの、色だけ違う少しの線（変更する�
   const keep = wallOnly([...base, ...Array.from({ length: 10 }, (_, k) => [50 + k, 50, 50 + k + 0.3, 50, n])], g);
   assert.ok(keep.has(0)); assert.ok(keep.has(n)); assert.ok(!keep.has(1)); assert.ok(!keep.has(3));
 });
+test('小さいブース：便器のまわりの細い床を、便器ごと1つの部屋にする。入口の無い囲い・器具も名前も無い切れ端は触らない', () => {
+  const c = 0.05, W = 100, H = 40, run = (door, inner, texts = []) => {
+    const lab = new Int32Array(W * H).fill(-2), line = new Uint8Array(W * H).fill(1), put = (l, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) lab[y * W + x] = l; };
+    put(1, 5, 5, 26, 25); if (inner) { put(-2, 8, 9, 22, 18); put(2, 9, 10, 21, 17); } if (door) for (let x = 8; x < 20; x++) line[4 * W + x] = 2;
+    const cnt = [0, 0, 0], parent = [0, 1, 2]; lab.forEach(l => { if (l > 0) cnt[l]++; }); const root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+    const K = makeHooks(); K.booth({ lab, W, H, c, cnt, root, parent, isOut: () => false, hasDoor: [0, door ? 1 : 0, 0], line, texts }); return [root(2), K.keep(1)];
+  };
+  assert.deepEqual(run(true, true), [1, true]); assert.deepEqual(run(false, true), [2, false]);
+  assert.equal(run(true, false)[1], false); assert.equal(run(true, false, [{ t: '清掃道具入れ', x: 0.7, y: 1.4 }])[1], true);
+});
+test('遠くに離れた線の切れ端は外す。近くの線や、離れた別の図は残す', () => {
+  const K = makeHooks(), A = Array.from({ length: 400 }, (_, i) => [i % 20, 0, i % 20, 5]), a = [...A, [40, -600, 13, -600]]; K.trim(a); assert.equal(a.length, 400);
+  const b = [...A, ...A.map(s => [s[0], s[1] - 600, s[2], s[3] - 600])]; K.trim(b); assert.equal(b.length, 800);
+});
+test('入口の線：分けられない図面では、便器の細かい線の端から引かない。壁だけに絞れた図面では今まで通り', () => {
+  const S = Array.from({ length: 16 }, (_, i) => { const a = i * Math.PI / 8, b = a + Math.PI / 8; return [0.2 * Math.cos(a), 0.2 * Math.sin(a), 0.2 * Math.cos(b), 0.2 * Math.sin(b)]; }).concat([[1, 0, 3, 0]]);
+  const e = si => ({ x: si ? 1 : 0.2, y: 0, inc: [{ si, dx: 1, dy: 0, L: 0.1 }], caps: [] }), ok = mixed => { const K = makeHooks({ mixed }); K.ends(S); return K.gap(e(0), e(16), 1, 0); };
+  assert.equal(ok(true), false); assert.equal(ok(false), true);
+});

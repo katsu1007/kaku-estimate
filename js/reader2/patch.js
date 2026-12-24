@@ -1,6 +1,9 @@
 /* 新しい読み取り：区画を探し直す時だけ、読み取りの部品の関数（rgCompute0）に足す決まり（画面に触らない）。
  * 部品のファイル（kaku-engine.html）は変えない。関数の文字を読んで、決まった場所に差し込んだ写しを作り、探し直しの間だけ使う（legacy.js）。
  * 差し込む場所が見つからない時は、その決まりだけ飛ばす（tests/reader2.test.mjs で、全部の場所が今の部品にあることを確かめる）。
+ *   trim 遠くに離れた線の切れ端を外す（600m 先の切れ端のせいで、マスが 11cm まで粗くなり、便所のブースがつぶれる図面があった）
+ *   ends 見えない線は、壁らしい物（つながった線の大きさが 75cm 以上）の端からだけ引く。線の分けられない図面だけ。便器・流し・SK（細かい線が12本以上つながった小さい物）の端からは引かない
+ *        壁を突き抜ける線も引かない
  *   gap  入口をふさぐ見えない線を、斜めに引かない（gapOk）
  *   cut  少し（8度まで）傾いた見えない線は、縦・横の線と短い線に分けて引く＝区画のふちが斜めにならない
  *   room 部品が知らない部屋の名前（湯沸室など）がある小さい部屋を、となりの部屋に含めない
@@ -11,10 +14,14 @@ import { classify } from './text.js';
 
 export const STAIR_RE = /階段|踊り?場|^EV$|^ELV$|エレベ/i;
 const HOOKS = {
+  trim: ['{const gap=+RG.gap||0;let vadd=0;', s => 'window.__kxH.trim(segs);' + s],
+  ends: ['const done=new Set();\n    ends.forEach(', s => 'window.__kxH.ends(segs);' + s],
+  tiny: ['if(g2.cells*c*c<0.4)return;', () => 'const kp=window.__kxH.keep(r);if(g2.cells*c*c<(kp?0.25:0.4))return;'],
+  tiny2: ['const a=sh.area;if(a<0.5)return;', () => 'const a=sh.area;if(a<(kp?0.3:0.5))return;'],
   gap: ['if(!okEnd(p,ux,uy)||!okEnd(q2,-ux,-uy))return;', s => s + 'if(!window.__kxH.gap(p,q2,ux,uy))return;'],
   cut: ['segs.push([p.x,p.y,q2.x,q2.y,1]);vadd++', () => 'segs.push(...window.__kxH.cut(p,q2));vadd++'],
   room: ['if(n.length>14||!ROOM_RE.test(n))return;const gx=', () => 'if(n.length>14||!(ROOM_RE.test(n)||window.__kxH.room(n)))return;const gx='],
-  join: ['for(let l=1;l<=nl;l++){if(isOut(l)||root(l)!==l)continue;const a=cnt[l]*c*c;if(a>8||touches(l)', s => 'window.__kxH.join({lab,W,H,c,ox,oy,cnt,edge,root,parent,isOut,texts:(RG.texts||[]).map(t=>({t:t.t,x:t.x*M,y:t.y*M}))});' + s]
+  join: ['for(let l=1;l<=nl;l++){if(isOut(l)||root(l)!==l)continue;const a=cnt[l]*c*c;if(a>8||touches(l)', s => 'window.__kxH.join({lab,W,H,c,ox,oy,cnt,edge,root,parent,isOut,hasDoor,line,texts:(RG.texts||[]).map(t=>({t:t.t,x:t.x*M,y:t.y*M}))});' + s]
 };
 
 /* 部品の rgCompute（部屋の名前が建物の外にもれている時だけ、3.6m までの広い入口もふさいでやり直す）に足す決まり。
@@ -30,10 +37,46 @@ export function patchSource(src, hooks = HOOKS) {
 
 const WET = /湯沸|給湯|便所|トイレ|洗面|化粧|手洗|厨房|キッチン|台所|WC|SK/i;
 /* wet：[{ t, b: [x0, y0, x1, y1] }, …]（m。流し・洗面台・SK・小便器） */
-export function makeHooks({ wet = [] } = {}) {
-  let tilted = [];
+export function makeHooks({ wet = [], mixed = false } = {}) {
+  let tilted = [], size = null, cell = new Map(), kept = new Set();
   return {
-    gap: gapOk,
+    /* 10m のマスに分けてつながったかたまりを作り、線の数が全体の 0.5% より少ないかたまりを外す。外して広さが半分より小さくなる時だけ */
+    trim(segs) {
+      const S = 10, m = new Map(), k = (a, b) => a + ',' + b, put = (x, y) => { const q = k(Math.floor(x / S), Math.floor(y / S)); m.set(q, (m.get(q) || 0) + 1); return q; };
+      const at = segs.map(s => { const n = Math.max(1, Math.ceil(Math.hypot(s[2] - s[0], s[3] - s[1]) / S)), r = []; for (let i = 0; i <= n; i++) r.push(put(s[0] + (s[2] - s[0]) * i / n, s[1] + (s[3] - s[1]) * i / n)); return r; });
+      const id = new Map(); let n = 0; m.forEach((_, q0) => { if (id.has(q0)) return; const st = [q0]; id.set(q0, ++n); while (st.length) { const [a, b] = st.pop().split(',').map(Number); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const q = k(a + i, b + j); if (m.has(q) && !id.has(q)) { id.set(q, n); st.push(q); } } } });
+      if (n < 2) return; const num = new Array(n + 1).fill(0); at.forEach(r => { num[id.get(r[0])]++; });
+      const ok = i => num[id.get(at[i][0])] >= segs.length * 0.005, area = L => { let a = 1e9, b = 1e9, c = -1e9, d = -1e9; L.forEach(s => { a = Math.min(a, s[0], s[2]); c = Math.max(c, s[0], s[2]); b = Math.min(b, s[1], s[3]); d = Math.max(d, s[1], s[3]); }); return (c - a) * (d - b); };
+      const left = segs.filter((_, i) => ok(i)); if (!left.length || left.length === segs.length || area(left) > area(segs) / 2) return;
+      segs.length = 0; left.forEach(s => segs.push(s));
+    },
+    /* 端どうし（2cm 以内）でつながった線をまとめて、そのまとまりの大きさ（縦横の長い方）を線ごとに覚える。細い方が 20cm までの物は、ブースの前板などの板なので、短くても壁と同じに扱う */
+    ends(segs) {
+      size = null; if (!mixed) return;   // 壁の線だけに絞れた図面では使わない（窓枠・柱の端も小さいまとまりなので、要る線まで消える）
+      const T = 0.02, par = segs.map((_, i) => i), f = i => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, g = new Map();
+      segs.forEach((s, i) => [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => { const a = Math.floor(x / T), b = Math.floor(y / T);
+        for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) (g.get((a + u) + ',' + (b + v)) || []).forEach(q => { if (Math.hypot(q[0] - x, q[1] - y) <= T) par[f(i)] = f(q[2]); });
+        const k = a + ',' + b; if (!g.has(k)) g.set(k, []); g.get(k).push([x, y, i]); }));
+      const B = new Map(); segs.forEach((s, i) => { const r = f(i), b = B.get(r) || [1e9, 1e9, -1e9, -1e9]; B.set(r, [Math.min(b[0], s[0], s[2]), Math.min(b[1], s[1], s[3]), Math.max(b[2], s[0], s[2]), Math.max(b[3], s[1], s[3])]); });
+      const num = new Map(); segs.forEach((_, i) => num.set(f(i), (num.get(f(i)) || 0) + 1));
+      size = segs.map((_, i) => { const b = B.get(f(i)); if (num.get(f(i)) < 12) return 9; const lo = Math.min(b[2] - b[0], b[3] - b[1]), hi = Math.max(b[2] - b[0], b[3] - b[1]); return lo <= 0.2 && (hi >= 0.3 || (lo > 0.02 && hi >= lo * 2)) ? 9 : hi; });
+      cell = new Map(); segs.forEach((s, i) => { if (Math.hypot(s[2] - s[0], s[3] - s[1]) < 0.25) return; const a0 = Math.floor(Math.min(s[0], s[2])), a1 = Math.floor(Math.max(s[0], s[2])), b0 = Math.floor(Math.min(s[1], s[3])), b1 = Math.floor(Math.max(s[1], s[3])); if ((a1 - a0 + 1) * (b1 - b0 + 1) > 4000) return;
+        for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { const k = a + ',' + b; if (!cell.has(k)) cell.set(k, []); cell.get(k).push(s); } });
+    },
+    /* p から q へ引く線が、壁（3〜30cm 離れた平行な2本線）を突き抜けるか。線の両端 3cm は数えない */
+    through(p, q) {
+      const dx = q.x - p.x, dy = q.y - p.y, d = Math.hypot(dx, dy), hit = new Map(), seen = new Set();
+      for (let a = Math.floor(Math.min(p.x, q.x)); a <= Math.max(p.x, q.x); a++) for (let b = Math.floor(Math.min(p.y, q.y)); b <= Math.max(p.y, q.y); b++) (cell.get(a + ',' + b) || []).forEach(s => {
+        if (seen.has(s)) return; seen.add(s); const ex = s[2] - s[0], ey = s[3] - s[1], den = dx * ey - dy * ex, L = Math.hypot(ex, ey); if (Math.abs(den) < 0.9 * d * L) return;
+        const t = ((s[0] - p.x) * ey - (s[1] - p.y) * ex) / den, u = ((s[0] - p.x) * dy - (s[1] - p.y) * dx) / den; if (u < -0.02 / L || u > 1 + 0.02 / L || t * d < 0.03 || (1 - t) * d < 0.03) return; hit.set(Math.round(t * d * 200), t * d); });
+      const v = [...hit.values()].sort((a, b) => a - b); return v.some((a, i) => v.slice(i + 1).some(b => b - a >= 0.03 && b - a <= 0.3));
+    },
+    keep: l => kept.has(l),
+    gap(p, q, ux, uy) {
+      if (!gapOk(p, q, ux, uy)) return false; if (!size) return true; if (this.through(p, q)) return false;
+      return [p, q].every(e => { const I = e.inc || []; if (!I.length) return true;
+        return !I.every(o => size[o.si] < 0.75); });
+    },
     mark: n => /^CH[=:≒]*\d{4}$/i.test(String(n).normalize('NFKC').replace(/[\s,]/g, '')),
     room: n => { const t = String(n).normalize('NFKC'); return classify(t) === 'room' && !STAIR_RE.test(t); },
     cut(p, q) {
@@ -43,8 +86,8 @@ export function makeHooks({ wet = [] } = {}) {
       if (lo > hi * 0.053 && hi >= 1.2) tilted.push(hor ? { at: [0.25, 0.5, 0.75].map(t => [p.x + (q.x - p.x) * t, p.y]), hor } : { at: [0.25, 0.5, 0.75].map(t => [p.x, p.y + (q.y - p.y) * t]), hor });
       return [[p.x, p.y, ...k, 1], [...k, q.x, q.y, 1]];
     },
-    join({ lab, W, H, c, ox, oy, cnt, edge, root, parent, isOut, texts }) {
-      const list = tilted; tilted = []; if (!list.length && !wet.length) return;
+    join({ lab, W, H, c, ox, oy, cnt, edge, root, parent, isOut, texts, hasDoor, line }) {
+      const list = tilted; tilted = []; kept = new Set();
       const at = (x, y) => { const X = Math.floor((x - ox) / c), Y = Math.floor((y - oy) / c); return X < 0 || Y < 0 || X >= W || Y >= H ? 0 : lab[Y * W + X]; };
       const nameOf = new Map(); texts.forEach(t => { const n = String(t.t).normalize('NFKC').replace(/\s+/g, ''); if (classify(n) !== 'room') return; const l = at(t.x, t.y); if (l > 0) nameOf.set(l, (nameOf.get(l) || '') + n); });
       /* 線の両側（45cm 以内。平行に引かれた線どうしの細いすき間は飛ばす）が、3か所とも同じ区画の時だけ */
@@ -86,6 +129,25 @@ export function makeHooks({ wet = [] } = {}) {
         }
         if (room) part.forEach(l => { if (root(l) !== root(room)) parent[root(l)] = root(room); });
       });
+      this.booth({ lab, W, H, c, ox, oy, cnt, root, parent, isOut, hasDoor, line, texts });
+    },
+    /* 扉のある小さい囲い（便所のブース・SK・掃除道具入れ）：中に器具がいっぱいに描いてあると、まわりの床が細い輪になって「壁の中」と間違えられる。
+     * 器具も足した形が、縦横とも 40cm 以上・4㎡ 以下のほぼ四角で、入口をふさぐ線が 40cm 以上付いていて、中の器具が 0.6㎡ までの物だけ、器具ごと1つの部屋にする */
+    booth({ lab, W, H, c, ox = 0, oy = 0, cnt, root, parent, isOut, hasDoor, line, texts = [] }) {
+      if (!line || !hasDoor) return; const n = cnt.length, bx = Array.from({ length: n }, () => [W, H, -1, -1]), dl = new Float64Array(n);
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x, l = lab[i]; if (l > 0) { const b = bx[l]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; }
+        else if (line[i] === 2) { const s = new Set([lab[i - 1], lab[i + 1], lab[i - W], lab[i + W]]); s.forEach(m => { if (m > 0) dl[m]++; }); } }
+      for (let l = 1; l < n; l++) {
+        if (!cnt[l] || isOut(l) || root(l) !== l || !hasDoor[l] || dl[l] * c < 0.4) continue;
+        const [x0, y0, x1, y1] = bx[l], w = x1 - x0 + 1, h = y1 - y0 + 1; if (Math.min(w, h) * c < 0.4 || w * h * c * c > 4 || w * h * c * c < 0.3) continue;
+        /* 中の器具：外枠の中（壁にくっついて描いてあることがあるので 6cm までのはみ出しは許す）に収まる、0.6㎡ までの区画 */
+        const e = Math.ceil(0.06 / c), inn = new Set(); for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) { const m = lab[y * W + x]; if (m > 0 && m !== l) inn.add(m); }
+        let hole = 0, bad = false; inn.forEach(m => { const b = bx[m]; if (isOut(m) || root(m) !== m && root(m) !== l || b[0] < x0 - e || b[1] < y0 - e || b[2] > x1 + e || b[3] > y1 + e) { inn.delete(m); return; } if (cnt[m] * c * c > 0.6) bad = true; hole += cnt[m]; });
+        if (bad || hole * c * c > 0.7 || cnt[l] < w * h * 0.35 || cnt[l] + hole < w * h * 0.6) continue;
+        /* 器具が無い所は、名前の字（中か、すぐ外 30cm まで）がある時だけ（柱の横の切れ端を部屋にしない） */
+        if (!inn.size && !texts.some(t => /道具|物入|収納|倉庫|SK|便所|トイレ/i.test(String(t.t).normalize('NFKC')) && t.x > ox + x0 * c - 0.3 && t.x < ox + x1 * c + 0.3 && t.y > oy + y0 * c - 0.3 && t.y < oy + y1 * c + 0.3)) continue;
+        inn.forEach(m => { parent[m] = l; }); kept.add(l);
+      }
     }
   };
 }

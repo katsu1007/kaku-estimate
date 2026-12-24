@@ -94,7 +94,7 @@ export async function readWithFixtures(file, opt = {}) {
             } catch (e) { console.warn('器具の見分け直しに失敗', e); }
           }
           const flat = E.eval('(()=>{const M=rgM(),a=KAKU_rerot([3,7],M);return Math.abs(a[0]-3)+Math.abs(a[1]-7)<0.001})()');
-          E.__kxH = makeHooks({ wet: flat ? wet.filter(x => x && x.b && ['sink', 'slop', 'counter', 'kitchen', 'trough', 'urinal'].includes(x.t)).map(x => ({ t: x.t, b: x.b })) : [] }); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src; const pat2 = patchOuter(E.eval('rgCompute.toString()')); E.__kxSrc2 = pat2.src; pat.missing.push(...pat2.missing);
+          E.__kxH = makeHooks({ mixed: !out.wallLayers, wet: flat ? wet.filter(x => x && x.b && ['sink', 'slop', 'counter', 'kitchen', 'trough', 'urinal'].includes(x.t)).map(x => ({ t: x.t, b: x.b })) : [] }); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src; const pat2 = patchOuter(E.eval('rgCompute.toString()')); E.__kxSrc2 = pat2.src; pat.missing.push(...pat2.missing);
           if (pat.missing.length) console.warn('読み取りの部品に差し込めない決まりがあります', pat.missing);
           E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0,hk=RG.hatch,c0=rgCompute0,c1=rgCompute;try{if(re){RG.hatch=new Set([...(hk||[]),...window.__kxX]);
             rgCompute0=(0,eval)('('+window.__kxSrc+')');rgCompute=(0,eval)('('+window.__kxSrc2+')');
