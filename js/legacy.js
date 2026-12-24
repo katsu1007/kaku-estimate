@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths, leaderLines } from './reader2/lines.js';
+import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths, leaderLines, doorLeaves } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -116,12 +116,15 @@ export async function readWithFixtures(file, opt = {}) {
           const P2 = E.__kxP2; E.__kxP2 = null;
           if (P2 && P2.faces && P2.faces.length) {
             W.__kxP2 = P2;
+            const wallL = P2.segs;
+            try { const DR = JSON.parse(G(`JSON.stringify((KAKU_fix.doors||[]).filter(d=>d.c&&d.m).map(d=>({c:KF_G(d.c),m:KF_G(d.m),r:+d.r||.8})))`)); P2.segs = wallL.concat(doorLeaves(raw.segs, DR)); } catch (e) { console.warn('扉の板の線を足せませんでした', e); }
             const R2 = JSON.parse(G(`(()=>{const keep=KAKU_plan,P=window.__kxP2,q=v=>Math.round(v*1000)/1000,open={};let O={};
               try{KAKU_plan=P;O=(typeof KX_openScan==='function'&&KX_openScan())||{}}finally{KAKU_plan=keep}
               Object.keys(O).forEach(k=>{open[k]=O[k].map(r=>({ty:r.ty,len:Math.round(r.len*100)/100,a:r.a.map(q),b:r.b.map(q),n:r.n.map(q)}))});
               return JSON.stringify({open,faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])}))})})()`));
             W.__kxP2 = null;
             if (back.length && flat) coverOpenings(R2.open, back.map(i => raw.segs[i]));
+            coverOpenings(R2.open, wallL, true);
             out.v2 = { faces: R2.faces, open: zones.length ? cutOpenings(R2.faces, R2.open, zones.flatMap(z => z.cut)) : R2.open, off, zones: zones.map(z => z.box), stairs: flat ? stairs.map(q => q.path) : [] };
             /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
             if (ents) {

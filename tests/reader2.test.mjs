@@ -411,3 +411,14 @@ test('注記の引き出し線：矢印で終わり、根元に字がある線�
   assert.equal(leaderLines(S, [{ t: '1,200', x: 0.1, y: 2.5 }]).length, 0); assert.equal(leaderLines(S, [{ t: '便所', x: 5, y: 9 }]).length, 0);
   const dim = g([[2, 0, 2, 3], ...arr(2, 3, 1), ...arr(2, 0, -1)], 1); assert.equal(leaderLines(dim, [{ t: '便所', x: 2.1, y: 1.5 }]).length, 0);
 });
+import { doorLeaves } from '../js/reader2/lines.js';
+test('扉の無い開口：すぐ外（20cm まで）に線が端まである所は開口にしない。内側の線・遠い線では消さない', () => {
+  const g = () => ({ 1: [{ ty: 'g', len: 1, a: [0, 0], b: [1, 0], n: [0, -1] }] });
+  assert.equal(coverOpenings(g(), [[-1, -0.15, 2, -0.15]], true)[1], undefined);
+  assert.equal(coverOpenings(g(), [[-1, 0.15, 2, 0.15]], true)[1].length, 1); assert.equal(coverOpenings(g(), [[-1, -0.25, 2, -0.25]], true)[1].length, 1);
+  assert.equal(coverOpenings(g(), [[-1, -0.15, 0.4, -0.15]], true)[1][0].len, 0.57);
+});
+test('扉の板の線：軸から出て、円弧の端に届く線だけ', () => {
+  const d = [{ c: [0, 0], m: [0.5657, 0.5657], r: 0.8 }], S = [[0, 0, 0.8, 0], [0, 0.8, 0, 0], [0, 0, 0.5, 0], [1, 1, 1.8, 1]];
+  assert.deepEqual(doorLeaves(S, d), [[0, 0, 0.8, 0], [0, 0.8, 0, 0]]);
+});

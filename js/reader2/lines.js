@@ -317,12 +317,23 @@ export function cutOpenings(faces, open, cuts) {
 
 /* 拾い戻した間仕切り壁（partitionLines）がある所は「扉の無い開口」ではない：平行で 20cm 以内に間仕切りの線がある分を、開口から取る（残りが 30cm 未満なら消す）。
  * 前のKAKUの調べ方は、拾い戻した線を壁と知らないので、間仕切りの所を開口と見てしまう。open を書き換えて返す */
-export function coverOpenings(open, lines) {
+/* 扉の板の線：扉を開いた時の板が点線・別のレイヤーで描いてあると、部品は扉の閉じる向きを取り違える（0530 の洗面所）。使っていない線からも、扉の軸から出る板の線を探す
+ *   doors [{ c: 軸, m: 円弧の真ん中, r: 半径 }]（図面の座標）。戻り：板の線 */
+export function doorLeaves(segs, doors) {
+  const h = (x, y, p) => Math.hypot(x - p[0], y - p[1]), out = [];
+  doors.forEach(d => { const v = [d.m[0] - d.c[0], d.m[1] - d.c[1]], l = Math.hypot(...v) || 1, q = Math.SQRT1_2, u = [v[0] / l, v[1] / l], E = [[u[0] * q - u[1] * q, u[0] * q + u[1] * q], [u[0] * q + u[1] * q, -u[0] * q + u[1] * q]].map(e => [d.c[0] + e[0] * d.r, d.c[1] + e[1] * d.r]);
+    segs.forEach(s => { if (Math.abs(s[0] - d.c[0]) > 2 || Math.abs(s[1] - d.c[1]) > 2) return; if (E.some(e => (h(s[0], s[1], d.c) < 0.06 && h(s[2], s[3], e) < 0.08) || (h(s[2], s[3], d.c) < 0.06 && h(s[0], s[1], e) < 0.08))) out.push(s.slice(0, 4)); }); });
+  return out;
+}
+
+/* lines が壁の線全部の時は outer を付ける：区画の外側だけ（内側の家具は見ない）。床の塗りが壁の線の手前で止まっている所（タイルの目地・斜線で塗った壁・厚い枠）を開口にしない。
+ * 「扉の無い開口」は、外側 20cm までに何の線も無い所だけになる（引き戸・窓は線があるので開口にしない＝窓は部屋の「窓」で引く） */
+export function coverOpenings(open, lines, outer = false) {
   const r3 = v => Math.round(v * 1000) / 1000;
   Object.keys(open).forEach(k => { open[k] = open[k].flatMap(r => {
     if (r.ty === 'd' || r.cut) return [r];
     const v = Math.abs(r.a[0] - r.b[0]) < Math.abs(r.a[1] - r.b[1]) ? 1 : 0, w = 1 - v, a = Math.min(r.a[v], r.b[v]), b = Math.max(r.a[v], r.b[v]), at = r.a[w];
-    const L = lines.filter(s => Math.abs(s[w] - s[w + 2]) <= 0.004 && Math.abs(s[w] - at) <= 0.2).map(s => [Math.max(a, Math.min(s[v], s[v + 2]) - 0.03), Math.min(b, Math.max(s[v], s[v + 2]) + 0.03)]).filter(q => q[1] - q[0] > 0.1).sort((p, q) => p[0] - q[0]);
+    const L = lines.filter(s => Math.abs(s[w] - s[w + 2]) <= 0.004 && Math.abs(s[w] - at) <= 0.2 && (!outer || (s[w] - at) * r.n[w] >= -0.06)).map(s => [Math.max(a, Math.min(s[v], s[v + 2]) - 0.03), Math.min(b, Math.max(s[v], s[v + 2]) + 0.03)]).filter(q => q[1] - q[0] > 0.1).sort((p, q) => p[0] - q[0]);
     if (!L.length) return [r]; const free = []; let e = a; L.forEach(([p, q]) => { if (p > e) free.push([e, p]); e = Math.max(e, q); }); if (b > e) free.push([e, b]);
     const P = x => (v ? [at, x] : [x, at]).map(r3); return free.filter(q => q[1] - q[0] >= 0.3).map(([p, q]) => ({ ...r, len: Math.round((q - p) * 100) / 100, a: P(p), b: P(q) })); });
     if (!open[k].length) delete open[k]; });
