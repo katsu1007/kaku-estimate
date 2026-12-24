@@ -8,7 +8,7 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel   # arm64 の macos-15 は混んでいて順番が回ってこなかった（2026-12-24）
     steps:
       - uses: actions/checkout@v4
       - name: Unzip project
