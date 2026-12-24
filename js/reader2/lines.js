@@ -89,3 +89,22 @@ export function groupRoles(input) {
   const layers = keep ? [...new Set([...keep].map(i => String(input.groups[i].layer || '').replace(/\s*\(点線\)$/, '')))] : null;
   return { off, stats: st, ...(layers ? { layers } : {}) };
 }
+
+/* 吹抜・エレベーターの×印：斜めの線2本で、4つの端が縦横のそろった四角の角になっている物。壁ではないので区画探しから外す。戻りは線の番号
+ * segs：[[x1, y1, x2, y2], …]（m） */
+export function crossMarks(segs) {
+  const out = new Set(), m = new Map(), D = [];
+  segs.forEach((s, i) => { const w = Math.abs(s[2] - s[0]), h = Math.abs(s[3] - s[1]); if (w < 0.5 || h < 0.5) return; D.push({ i, x0: Math.min(s[0], s[2]), x1: Math.max(s[0], s[2]), y0: Math.min(s[1], s[3]), y1: Math.max(s[1], s[3]), up: (s[2] - s[0]) * (s[3] - s[1]) > 0 }); });
+  D.forEach(d => { const k = Math.round(d.x0) + ',' + Math.round(d.y0); if (!m.has(k)) m.set(k, []); m.get(k).push(d); });
+  D.forEach(a => { if (!a.up) return; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (m.get((Math.round(a.x0) + i) + ',' + (Math.round(a.y0) + j)) || []).forEach(b => {
+    const tol = Math.max(0.06, Math.min(0.3, 0.05 * Math.min(a.x1 - a.x0, a.y1 - a.y0)));
+    if (!b.up && ['x0', 'x1', 'y0', 'y1'].every(k => Math.abs(a[k] - b[k]) <= tol)) { out.add(a.i); out.add(b.i); } }); });
+  return [...out];
+}
+
+/* 出入口をふさぐ見えない線を引いてよいか。縦・横（8度以内。端が少しずれた入口もふさぐ）、またはどちらかの端に付いた長い壁（30cm 以上）と平行・直角（3度以内）の時だけ。
+ * p・q：線の端 { inc:[{ L, dx, dy }] }、ux・uy：つなぐ向き */
+export function gapOk(p, q, ux, uy) {
+  if (Math.min(Math.abs(ux), Math.abs(uy)) < 0.14) return true;
+  return [p, q].some(e => (e.inc || []).some(o => { if (o.L < 0.3) return false; const c = Math.abs(o.dx * ux + o.dy * uy); return c > 0.9986 || c < 0.053; }));
+}

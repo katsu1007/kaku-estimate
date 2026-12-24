@@ -6,8 +6,22 @@
 const line = P => { const n = P.length; return P.filter((b, i) => { const a = P[(i - 1 + n) % n], c = P[(i + 1) % n]; return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) !== 0; }); };
 
 export function traceLoop({ W, H, lab, root }, parts) {
-  const S = new Set(parts), inn = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return false; const l = lab[y * W + x]; return l > 0 && S.has(root[l]); };
-  const K = W + 1, next = new Map(), put = (x, y, a, b) => next.set(y * K + x, b * K + a);
+  const S = new Set(parts), at = (x, y) => { if (x < 0 || y < 0 || x >= W || y >= H) return 0; const l = lab[y * W + x]; return l > 0 && S.has(root[l]) ? l : 0; };
+  /* 階段の踏み板・機器の線で分かれた切れ端どうしは、間の線（3マスまで）を埋めて1つの形にする。
+   * 両側が同じ切れ端の線（部屋の中に突き出した壁など）は埋めない＝両面の周りの長さが残る */
+  const fill = new Set();
+  if (S.size) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const l = at(x, y); if (!l) continue;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) for (let n = 1; n <= 4; n++) {
+      const m = at(x + dx * n, y + dy * n);
+      if (m) { if (m !== l) for (let k = 1; k < n; k++) fill.add((y + dy * k) * W + x + dx * k); break; }
+      if (x + dx * n >= W || y + dy * n >= H || lab[(y + dy * n) * W + x + dx * n] > 0) break;
+    }
+  }
+  const inn = (x, y) => at(x, y) > 0 || (x >= 0 && y >= 0 && x < W && y < H && fill.has(y * W + x));
+  /* 1つの角から出る辺は、マスが斜めに触れている所では2本ある。両方覚えて、右（自分のマスの側）へ曲がる方を選ぶ。
+   * 1本しか覚えないと、なぞるのが途中で切れて、初めの点まで斜めにつながってしまう */
+  const K = W + 1, next = new Map(), put = (x, y, a, b) => { const k = y * K + x, o = next.get(k); if (o) o.push(b * K + a); else next.set(k, [b * K + a]); };
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     if (!inn(x, y)) continue;
     if (!inn(x, y - 1)) put(x + 1, y, x, y);
@@ -15,12 +29,21 @@ export function traceLoop({ W, H, lab, root }, parts) {
     if (!inn(x, y + 1)) put(x, y + 1, x + 1, y + 1);
     if (!inn(x - 1, y)) put(x, y, x, y + 1);
   }
-  const seen = new Set(); let best = null;
-  for (const k of next.keys()) {
-    if (seen.has(k)) continue;
-    const loop = []; let cur = k;
-    while (cur !== undefined && !seen.has(cur)) { seen.add(cur); loop.push([cur % K, Math.floor(cur / K)]); cur = next.get(cur); }
-    if (!best || loop.length > best.length) best = loop;
+  let best = null, area = 0;
+  for (const k0 of next.keys()) {
+    while (next.get(k0).length) {
+      const loop = []; let cur = k0, px = 0, py = 0;
+      for (;;) {
+        const o = next.get(cur); if (!o || !o.length) break;
+        const x = cur % K, y = Math.floor(cur / K); let n = 0;
+        if (o.length > 1 && loop.length) { const r = o.findIndex(q => q % K - x === py && Math.floor(q / K) - y === -px); if (r >= 0) n = r; }
+        const to = o.splice(n, 1)[0]; loop.push([x, y]); px = to % K - x; py = Math.floor(to / K) - y; cur = to;
+        if (cur === k0) break;
+      }
+      /* 長さではなく囲む広さで選ぶ（階段の踏み板の穴のまわりは、外まわりより長いことがある） */
+      let ar = 0; loop.forEach((p, i) => { const q = loop[(i + 1) % loop.length]; ar += p[0] * q[1] - q[0] * p[1]; }); ar = Math.abs(ar);
+      if (!best || ar > area) { best = loop; area = ar; }
+    }
   }
   return best;
 }

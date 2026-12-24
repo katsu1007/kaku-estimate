@@ -6,6 +6,7 @@
  *   equip [{ name, model }]：表の中の、器具の名前と品番の組
  *   title { project, sheet, scale, date }：表題欄から読めた工事の名前・図面の名前・縮尺・日付
  *   text { total, joined, parts, kinds }：文字の数、つないだ数、種類ごとの数 */
+import { STAIR_RE } from './patch.js';
 import { analyze as analyzeFrame } from './frame.js';
 import { joinTexts, classify, equipment, titleInfo } from './text.js';
 
@@ -40,6 +41,18 @@ export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], d
     faces.forEach(f => { if (!f || !f.poly || f.name || A.marks[f.i] || !(f.area < 1.3)) return;
       if (J.texts.some(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly)) || fixtures.some(x => x && x.b && x.t !== 'other' && pip((x.b[0] + x.b[2]) / 2, (x.b[1] + x.b[3]) / 2, f.poly)) || doors.some(d => d && (d.m || d.c) && (pip(...(d.m || d.c), f.poly) || near(d.c || d.m, f.poly)))) return;
       A.marks[f.i] = { s: 'hold', type: 'small', why: '小さい区画で、部屋の名前・器具・ドアが見つかりません（窓のくぼみや壁の中かもしれません）' }; A.stats.hold++; A.stats.small = (A.stats.small || 0) + 1; }); }
+  /* 階段室・エレベーターは工事の対象外（かつが決めた・2026-12-24）。ほかの部屋の名前も入っている区画は、つながって1つになっただけかもしれないので触らない */
+  if (shapes) {
+    const P = faces.filter(f => f && f.poly && f.poly.length >= 3).slice().sort((a, b) => a.area - b.area), hit = new Map(), nm = t => String(t).normalize('NFKC').replace(/\s+/g, '');
+    J.texts.forEach(t => { const n = nm(t.t), k = /^(屋?[内外]?階段室?|階段・?踊り?場)$/.test(n) ? 'stair' : /^(EV|ELV|エレベーター?)$/i.test(n) ? 'ev' : ''; if (!k) return; const f = P.find(q => pip(t.x, t.y, q.poly)); if (f && !hit.has(f)) hit.set(f, k); });
+    hit.forEach((k, f) => {
+      if ((A.marks[f.i] || {}).s === 'out' || f.area > 40) return;
+      const kids = P.filter(g => g !== f && g.area < f.area * 0.9), all = J.texts.filter(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly) && !kids.some(g => pip(t.x, t.y, g.poly))).map(t => nm(t.t)).concat(f.name ? nm(f.name).split('・') : []);
+      if (all.some(n => !STAIR_RE.test(n))) return;
+      if ((A.marks[f.i] || {}).s === 'hold') A.stats.hold--;
+      A.marks[f.i] = { s: 'out', type: k, why: k === 'stair' ? '階段室です（工事の対象外にしています）' : 'エレベーターです（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
+    });
+  }
   const kinds = {}; J.texts.forEach(t => { const k = classify(t.t); kinds[k] = (kinds[k] || 0) + 1; });
   /* 名前の提案：印の無い・名前の無い区画に、部屋らしい文字が直に（中の小さい区画に入らずに）1〜2種類あれば */
   const names = {}, rooms = J.texts.filter(t => classify(t.t) === 'room');

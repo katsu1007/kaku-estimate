@@ -236,3 +236,38 @@ test('洗面台：1つの台に並んだボウルは1台。仕切りがある・
   assert.equal(run(back, front, L(800, 0, 800, 600)).length, 2);
   assert.equal(run(back).length, 2);
 });
+
+/* 斜めの区画を直した決まり（2026-12-24・0530 で見つけた原因ごと） */
+import fs from 'node:fs';
+import { crossMarks, gapOk } from '../js/reader2/lines.js';
+import { traceLoop } from '../js/reader2/outline.js';
+import { patchSource, makeHooks } from '../js/reader2/patch.js';
+import { analyzeAll as analyzeAll2 } from '../js/reader2/index.js';
+test('差し込む場所が、今の読み取りの部品に全部ある', () => {
+  const src = fs.readFileSync(new URL('../js/kaku-engine.html', import.meta.url), 'utf8');
+  const r = patchSource(src.slice(src.indexOf('function rgCompute0('), src.indexOf('function rgRender(')));
+  assert.deepEqual(r.missing, []);
+  new Function(r.src);
+});
+test('×印だけを外す。1本だけの斜めの線は残す', () => {
+  assert.deepEqual(crossMarks([[0, 0, 4, 10], [0.1, 10, 4.05, 0], [20, 0, 24, 10], [0, 0, 4, 0]]).sort(), [0, 1]);
+});
+test('見えない線：少しの傾きは縦横に分けて引く。大きい斜めは、壁と平行・直角の時だけ', () => {
+  const H = makeHooks();
+  assert.deepEqual(H.cut({ x: 0, y: 0 }, { x: 1.5, y: 0.1 }), [[0, 0, 1.5, 0, 1], [1.5, 0, 1.5, 0.1, 1]]);
+  assert.equal(gapOk({ inc: [] }, { inc: [] }, 0.8, 0.6), false);
+  assert.equal(gapOk({ inc: [{ L: 2, dx: -0.6, dy: 0.8 }] }, { inc: [] }, 0.8, 0.6), true);
+  assert.equal(H.room('湯沸室'), true); assert.equal(H.room('階段室'), false);
+});
+test('なぞり：角どうしが触れる所で切れない・踏み板の線で分かれた形は1つにする', () => {
+  const grid = rows => { const H = rows.length, W = rows[0].length, lab = new Int32Array(W * H); rows.forEach((r, y) => [...r].forEach((ch, x) => { lab[y * W + x] = ch === '.' ? 0 : ch === '#' ? -2 : +ch; })); return { W, H, lab, root: [0, 1, 2, 3] }; };
+  const step = L => L.every((p, i) => { const q = L[(i + 1) % L.length]; return Math.abs(p[0] - q[0]) + Math.abs(p[1] - q[1]) === 1; });
+  const area = L => Math.abs(L.reduce((s, p, i) => { const q = L[(i + 1) % L.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+  const a = traceLoop(grid(['......', '.1111.', '.1##1.', '.1#1#.', '.1111.', '......']), [1]); assert.ok(step(a));
+  const b = traceLoop(grid(['......', '.1111.', '.####.', '.2222.', '......']), [1, 2]); assert.ok(step(b)); assert.equal(area(b), 12);
+});
+test('階段室・EV は工事の対象外。ほかの部屋の名前もある区画は触らない', () => {
+  const sq = (i, x, w) => ({ i, name: '', area: w * 4, poly: [[x, 0], [x + w, 0], [x + w, 4], [x, 4]] });
+  const A = analyzeAll2({ shapes: true, faces: [sq(1, 0, 4), sq(2, 10, 2), sq(3, 20, 5)], texts: [{ t: '階段室', x: 1, y: 1 }, { t: 'ＥＶ', x: 11, y: 1 }, { t: '階段室', x: 21, y: 1 }, { t: '事務室', x: 23, y: 3 }] });
+  assert.equal(A.marks[1].type, 'stair'); assert.equal(A.marks[2].type, 'ev'); assert.equal((A.marks[3] || {}).s, undefined);
+});

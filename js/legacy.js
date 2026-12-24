@@ -3,6 +3,8 @@
  * 読み取りの精度を変えないため、前のKAKUのコードには手を入れない（テスト図面22枚と実図面で同じ結果になることを確かめてある）。
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
+import { patchSource, makeHooks } from './reader2/patch.js';
+import { crossMarks } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -79,8 +81,14 @@ export async function readWithFixtures(file, opt = {}) {
         {
           /* 外すまとまりが無い時は、区画は探し直さずに、形（角が斜めに切れる所）だけ作り直す */
           E.__kxOff = off; E.__kxPoly = facePoly;
-          E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0;try{if(re){window.__kxOff.forEach(i=>{RG.groups[i].on=false});rgCompute()}
-            window.rgFacePoly=f=>window.__kxPoly(RG&&RG.grid,f)||fp(f);window.__kxP2=KakuEngine.plan()}finally{window.rgFacePoly=fp;if(re){RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}}})()`);
+          /* 探し直す時だけ：×印の線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
+          E.__kxX = off.length ? crossMarks(raw.segs) : [];
+          E.__kxH = makeHooks(); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src;
+          if (pat.missing.length) console.warn('読み取りの部品に差し込めない決まりがあります', pat.missing);
+          E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0,hk=RG.hatch,c0=rgCompute0;try{if(re){RG.hatch=new Set([...(hk||[]),...window.__kxX]);
+            rgCompute0=(0,eval)('('+window.__kxSrc+')');
+            window.__kxOff.forEach(i=>{RG.groups[i].on=false});rgCompute()}
+            window.rgFacePoly=f=>window.__kxPoly(RG&&RG.grid,f)||fp(f);window.__kxP2=KakuEngine.plan()}finally{window.rgFacePoly=fp;rgCompute0=c0;RG.hatch=hk;if(re){RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}}})()`);
           const P2 = E.__kxP2; E.__kxP2 = null;
           if (P2 && P2.faces && P2.faces.length) {
             W.__kxP2 = P2;
