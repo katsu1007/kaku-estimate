@@ -17,9 +17,14 @@ const HOOKS = {
   join: ['for(let l=1;l<=nl;l++){if(isOut(l)||root(l)!==l)continue;const a=cnt[l]*c*c;if(a>8||touches(l)', s => 'window.__kxH.join({lab,W,H,c,ox,oy,cnt,edge,root,parent,isOut,texts:(RG.texts||[]).map(t=>({t:t.t,x:t.x*M,y:t.y*M}))});' + s]
 };
 
-export function patchSource(src) {
+/* 部品の rgCompute（部屋の名前が建物の外にもれている時だけ、3.6m までの広い入口もふさいでやり直す）に足す決まり。
+ *   mark 天井の高さ（CH=3013 など）が書いてある所も、部屋の目印にする（部屋の名前が無い図面があった） */
+const OUTER = { mark: ['if(n.length>14||!ROOM_RE.test(n))return false;', () => 'if(n.length>14||!(ROOM_RE.test(n)||window.__kxH.mark(n)))return false;'] };
+export const patchOuter = src => patchSource(src, OUTER);
+
+export function patchSource(src, hooks = HOOKS) {
   const missing = [];
-  Object.entries(HOOKS).forEach(([k, [at, to]]) => { if (src.split(at).length === 2) src = src.replace(at, () => to(at)); else missing.push(k); });
+  Object.entries(hooks).forEach(([k, [at, to]]) => { if (src.split(at).length === 2) src = src.replace(at, () => to(at)); else missing.push(k); });
   return { src, missing };
 }
 
@@ -29,6 +34,7 @@ export function makeHooks({ wet = [] } = {}) {
   let tilted = [];
   return {
     gap: gapOk,
+    mark: n => /^CH[=:≒]*\d{4}$/i.test(String(n).normalize('NFKC').replace(/[\s,]/g, '')),
     room: n => { const t = String(n).normalize('NFKC'); return classify(t) === 'room' && !STAIR_RE.test(t); },
     cut(p, q) {
       const w = Math.abs(q.x - p.x), h = Math.abs(q.y - p.y), lo = Math.min(w, h), hi = Math.max(w, h);

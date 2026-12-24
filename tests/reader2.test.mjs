@@ -290,3 +290,19 @@ test('上下の階で同じ場所：ほかの階が PS なら、文字の無い�
   const A = analyzeAll2({ shapes: true, faces: [...plan(1, 0), ...plan(11, 45), R(20, 8, 6, 1, 1.5)], texts: [{ t: 'PS', x: 50.2, y: 7 }] });
   assert.equal(A.marks[14].type, 'ps'); assert.equal(A.marks[4].type, 'ps'); assert.equal(A.marks[20], undefined);
 });
+test('寸法の数字がぎっしり並ぶ区画は保留（建物の外まわり）。広い部屋に寸法が少しあるだけなら触らない', () => {
+  const R = (i, x, y, w, h) => ({ i, name: '', area: w * h, poly: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] }), D = (x, y) => ({ t: '1,350', x, y });
+  const A = analyzeAll2({ shapes: true, faces: [R(1, 0, 0, 4, 1), R(2, 0, 5, 5, 5)], texts: [D(0.5, 0.5), D(1.5, 0.5), D(2.5, 0.5), D(3.5, 0.5), D(1, 6), D(2, 7), D(3, 8), D(4, 9)] });
+  assert.equal(A.marks[1].type, 'ring'); assert.equal(A.marks[1].s, 'hold'); assert.equal(A.marks[2], undefined);
+});
+import { patchOuter, makeHooks as hooks2 } from '../js/reader2/patch.js';
+test('天井の高さの字も部屋の目印：部品に差し込む場所が残っていて、寸法の数字は目印にしない', () => {
+  const src = fs.readFileSync(new URL('../js/kaku-engine.html', import.meta.url), 'utf8'), i = src.indexOf('function rgCompute(){'), r = patchOuter(src.slice(i, src.indexOf('function rgCompute0', i)));
+  assert.deepEqual(r.missing, []); const h = hooks2();
+  assert.equal(h.mark('CH=3013'), true); assert.equal(h.mark('CH:≒2340'), true); assert.equal(h.mark('CH2567'), true); assert.equal(h.mark('3,013'), false); assert.equal(h.mark('CHECK'), false);
+});
+test('壁と同じレイヤーの、色だけ違う少しの線（変更する扉の枠）は残す。別のレイヤーの家具は外す', () => {
+  const g = [{ on: true, layer: 'データ' }, { on: true, layer: '壁' }, { on: true, layer: '部屋' }, { on: true, layer: '説明' }, { on: true, layer: 'データ' }], base = wallSet(), n = g.length - 1;
+  const keep = wallOnly([...base, ...Array.from({ length: 10 }, (_, k) => [50 + k, 50, 50 + k + 0.3, 50, n])], g);
+  assert.ok(keep.has(0)); assert.ok(keep.has(n)); assert.ok(!keep.has(1)); assert.ok(!keep.has(3));
+});

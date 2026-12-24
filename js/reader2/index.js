@@ -35,7 +35,11 @@ export function shapeMarks(faces, marks = {}) {
 export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false } = {}) {
   const J = joinTexts(texts);
   const A = analyzeFrame({ segs, faces, texts: J.texts, fixtures, doors });
-  if (shapes) { const M = shapeMarks(faces, A.marks); Object.assign(A.marks, M); A.stats.hold += Object.keys(M).length; A.stats.shapes = Object.keys(M).length;
+  if (shapes) { const M = shapeMarks(faces, A.marks);
+    /* 寸法の数字がぎっしり並ぶ区画（3つ以上で、1㎡あたり 0.9 個以上）＝寸法線を書く所。建物の外まわりの輪が途中で切れて、上の決まりに当たらない物を拾う。部屋の中の寸法は、実際の5枚で 0.8 個まで */
+    faces.forEach(f => { if (!f || !f.poly || f.poly.length < 3 || A.marks[f.i] || M[f.i] || !(f.area >= 3)) return; const n = J.texts.filter(t => /^[\d,]{2,7}$/.test(String(t.t)) && pip(t.x, t.y, f.poly)).length;
+      if (n >= 3 && n >= f.area * 0.9) M[f.i] = { s: 'hold', type: 'ring', why: '寸法の数字がたくさん並んでいます（建物の外まわりの、寸法を書く所かもしれません）' }; });
+    Object.assign(A.marks, M); A.stats.hold += Object.keys(M).length; A.stats.shapes = Object.keys(M).length;
     /* 小さい切れ端：1.3㎡ 未満で、部屋の名前も器具もドアも無い区画（窓のくぼみ・壁の中・柱の横など） */
     const near = (p, P) => P.some((a, i) => { const b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t) < 0.15; });
     /* 器具の形は区画から抜けていることがあるので、区画の外枠に真ん中が入っているかで見る */

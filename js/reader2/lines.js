@@ -74,7 +74,10 @@ export function wallOnly(segs, groups, off = {}) {
   if (!main || main.long < 50 || main.pair < 0.35) return null;
   if (!use.some(o => o !== main && o.n >= 1000 && mean(o) < 0.12)) return null;
   const lay = i => String(groups[i].layer || '').replace(/\s*\(点線\)$/, '');
-  const keep = use.filter(o => o === main || (lay(o.gi) && lay(o.gi) === lay(main.gi)) || (mean(o) < 5 && o.pair >= 0.5 && o.long >= 8) || o.hatch >= 5);
+  const keep = use.filter(o => o === main || (lay(o.gi) && lay(o.gi) === lay(main.gi)) || (mean(o) < 5 && o.pair >= 0.5 && o.long >= 8) || (mean(o) >= 0.2 && mean(o) < 5 && o.pair >= 0.4 && o.long >= 5 && o.tot < 40) || o.hatch >= 5);
+  /* 残したまとまりと同じレイヤーの、色だけ違う少しの線（変更する扉の枠などを赤で描いてある）も残す。短い線が中心で、残した方（2本線が4割以上の、壁や建具らしい物）の 1/10 より少ない物だけ */
+  const big = {}; keep.forEach(o => { if (o.pair < 0.4) return; big[lay(o.gi)] = Math.max(big[lay(o.gi)] || 0, o.tot); });
+  use.forEach(o => { if (!keep.includes(o) && lay(o.gi) && big[lay(o.gi)] && o.tot < big[lay(o.gi)] / 10 && mean(o) < 1) keep.push(o); });
   return new Set(keep.map(o => o.gi));
 }
 
