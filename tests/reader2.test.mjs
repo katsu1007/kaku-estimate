@@ -325,3 +325,23 @@ test('入口の線：分けられない図面では、便器の細かい線の�
   const e = si => ({ x: si ? 1 : 0.2, y: 0, inc: [{ si, dx: 1, dy: 0, L: 0.1 }], caps: [] }), ok = mixed => { const K = makeHooks({ mixed }); K.ends(S); return K.gap(e(0), e(16), 1, 0); };
   assert.equal(ok(true), false); assert.equal(ok(false), true);
 });
+test('台の下：洗面台で切れた小さい所を部屋の床に入れる。壁の中・板の厚み・建物の外まわりには入れない', () => {
+  const c = 0.02, W = 200, H = 150, lab = new Int32Array(W * H).fill(-2), line = new Uint8Array(W * H).fill(1), put = (l, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) lab[y * W + x] = l; };
+  put(1, 10, 10, 190, 100); put(-2, 59, 69, 121, 100); put(2, 60, 70, 90, 99); put(3, 91, 70, 120, 99); put(4, 10, 102, 190, 104); put(5, 10, 105, 190, 145); put(6, 60, 106, 90, 135);
+  const cnt = Array(7).fill(0), parent = [0, 1, 2, 3, 4, 5, 6], edge = [0, 700, 118, 118, 364, 440, 118]; lab.forEach(l => { if (l > 0) cnt[l]++; }); const root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+  makeHooks({ mixed: true }).under({ lab, W, H, c, cnt, edge, root, parent, isOut: () => false, line, not: new Set([5]) });
+  assert.equal(root(2), 1); assert.equal(root(3), 1); assert.equal(root(4), 4); assert.equal(root(6), 6);
+});
+test('通り抜け：扉の無い広い所で割れた床は1つに戻す。扉の幅・本物の線・名前が両方にある所は戻さない', () => {
+  const run = (open, virt = 2, names = []) => { const c = 0.05, W = 100, H = 60, lab = new Int32Array(W * H).fill(-2), line = new Uint8Array(W * H).fill(1), n = Math.round(open / c);
+    for (let y = 1; y < 59; y++) for (let x = 1; x < 99; x++) if (x !== 50) lab[y * W + x] = x < 50 ? 1 : 2; for (let y = 5; y < 5 + n; y++) line[y * W + 50] = virt;
+    const cnt = [0, 0, 0], parent = [0, 1, 2]; lab.forEach(l => { if (l > 0) cnt[l]++; }); const root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+    makeHooks({ mixed: true }).passage({ lab, W, H, c, cnt, root, parent, isOut: () => false, line, nameOf: new Map(names) }); return root(1) === root(2); };
+  assert.equal(run(1.5), true); assert.equal(run(0.9), false); assert.equal(run(1.5, 1), false); assert.equal(run(1.5, 2, [[1, '事務室'], [2, '倉庫']]), false);
+});
+import { pickColor } from '../js/planview.js';
+test('部屋の色：隣の部屋と同じ色にしない。番号は重ねない', () => {
+  const B = x => [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]]];
+  const o = Array.from({ length: 8 }, (_, i) => ({ color: i, polys: B(i ? 100 + i * 5 : 1.1) })); const c = pickColor(B(0), o);
+  assert.ok(!o.some(q => q.color === c)); assert.notEqual(c % 8, 0); assert.equal(pickColor(B(50), o), 8); assert.equal(pickColor(B(0), []), 0);
+});

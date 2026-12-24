@@ -9,7 +9,7 @@ import { modelFor } from './reader2/text.js';
 import { SYS, MANY, sysOptions, rebuild, PIPE_LOSS } from './piping.js';
 import { importDrawing, groupGeom, planCH, orderFaces as orderFacesOf } from './drawing.js';
 import { readWithFixtures, oldFaceLights, roomOpenRuns, FIX_NAMES, FIX_ITEMS, FIX_WORDS } from './legacy.js';
-import { planView, roomColor } from './planview.js';
+import { planView, roomColor, pickColor } from './planview.js';
 import { USES, DEF_LM, needCount, pitchFor, luxOf, wirePlan, cableQty, pip } from './lighting.js';
 import { uid } from './store.js';
 import { openElec, elecLines } from './elec.js';
@@ -779,8 +779,8 @@ function stepRooms(ctx) {
       }
     });
     p.rooms = p.rooms.filter(r => !(r.src === 'plan' && r.faces && !r.faces.length));
-    const used = new Set(p.rooms.map(r => r.color));
-    const nextColor = () => { for (let c = 0; c < 99; c++) if (!used.has(c)) { used.add(c); return c; } return 0; };
+    const polysOf = ids => ids.map(i => plan.faces.find(f => f.i === i)).filter(f => f && f.poly).map(f => f.poly);
+    const nextColor = g => pickColor(polysOf(g), p.rooms.map(r => ({ color: r.color, polys: r.src === 'plan' ? polysOf(r.faces || []) : [] })));
     const byNo = (a, b) => plan.faces.find(f => f.i === a).no - plan.faces.find(f => f.i === b).no;
     const groups = each ? ids.sort(byNo).map(i => [i]) : [ids.sort(byNo)];
     const defCH = planCH(plan);
@@ -793,7 +793,7 @@ function stepRooms(ctx) {
       const chs = F.map(f => +f.ch || 0).filter(v => v > 0);
       const runs = p.drawing.open ? roomOpenRuns(g, plan, p.drawing.open) : [];
       p.rooms.push({ id: uid('r'), name: names.join('・') || `区画 ${F.map(f => f.no).join('・')}`, shape: 'free', area: geo.area, perim: geo.perim,
-        h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color: nextColor(), openRuns: runs });
+        h: chs.length ? Math.max(...chs) : (defCH || ''), qty: 1, doors: 0, winCount: 0, windows: [], faces: g, src: 'plan', color: nextColor(g), openRuns: runs });
     });
     /* 区画を外した部屋の開口も決め直す */
     if (p.drawing.open) p.rooms.forEach(r => { if (r.src === 'plan' && r.faces) r.openRuns = roomOpenRuns(r.faces, plan, p.drawing.open); });

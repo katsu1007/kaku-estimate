@@ -1,6 +1,16 @@
 /* 図面の表示：線・区画を SVG で描く。指で動かす・2本指で拡大・ホイールで拡大。区画をタップすると onTap(区画番号) */
 const COLORS = ['#ff8a3d', '#3ccf8e', '#5ab7ff', '#f3c04f', '#c084fc', '#ff6b9a', '#8bd450', '#9aa7b8'];
 export const roomColor = n => COLORS[(n || 0) % COLORS.length];
+/* 新しい部屋の色の番号：まだ使っていない番号のうち、隣（外枠どうしが 30cm 以内）の部屋と同じ色にならない物。
+ * polys＝新しい部屋の区画の形、others＝[{ color, polys }]。隣が8色とも使っていれば、使っていない一番小さい番号 */
+export function pickColor(polys, others = []) {
+  const box = P => P.flat().reduce((b, [x, y]) => [Math.min(b[0], x), Math.min(b[1], y), Math.max(b[2], x), Math.max(b[3], y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const a = box(polys), n = COLORS.length, e = 0.3, used = new Set(others.map(o => o.color)), near = new Set();
+  others.forEach(o => { const b = box(o.polys); if (a[0] < b[2] + e && b[0] < a[2] + e && a[1] < b[3] + e && b[1] < a[3] + e) near.add((o.color || 0) % n); });
+  const free = []; for (let c = 0; free.length < n; c++) if (!used.has(c)) free.push(c);
+  for (let c = 0; c < used.size + n * 2; c++) if (!used.has(c) && !near.has(c % n)) return c;
+  return free[0];
+}
 
 /* 器具の絵：種類ごとの色と形。背面（壁側）の向き back：N・S・E・W */
 const FIX_COLOR = { toilet: '#ff8a3d', urinal: '#5ab7ff', counter: '#3ccf8e', sink: '#3ccf8e', slop: '#c084fc', trough: '#3ccf8e', bath: '#5ab7ff', kitchen: '#f3c04f', unknown: '#f3c04f' };

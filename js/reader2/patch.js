@@ -129,7 +129,50 @@ export function makeHooks({ wet = [], mixed = false } = {}) {
         }
         if (room) part.forEach(l => { if (root(l) !== root(room)) parent[root(l)] = root(room); });
       });
+      if (mixed) this.passage({ lab, W, H, c, cnt, root, parent, isOut, line, nameOf, not: this.around({ lab, W, H, c, ox, oy, cnt, root, isOut, texts }) });   // 小さいブースを決める前に（割れた便所の片方を、ブースと間違えない）
       this.booth({ lab, W, H, c, ox, oy, cnt, root, parent, isOut, hasDoor, line, texts });
+      if (mixed) this.under({ lab, W, H, c, cnt, edge, root, parent, isOut, line, not: this.around({ lab, W, H, c, ox, oy, cnt, root, isOut, texts }) });
+    },
+    /* 建物の外まわり・図枠の中など、部屋ではなさそうな所（床をまとめる相手にしない）：100㎡ より大きい／広さの 35% 以上ある別の区画を外枠の中に丸ごと含む／
+     * 寸法の数字が3つ以上で 1㎡あたり 0.9 個以上。部屋でも当たることはあるが、その時は「まとめない」だけ */
+    around({ lab, W, H, c, ox = 0, oy = 0, cnt, root, isOut, texts = [] }) {
+      const n = cnt.length, R = new Map(), res = new Set(), dims = new Map();
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const l = lab[y * W + x]; if (l <= 0) continue; const k = root(l); let b = R.get(k); if (!b) R.set(k, b = [x, y, x, y, 0]); if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; b[4]++; }
+      texts.forEach(t => { if (!/^[\d,]{2,7}$/.test(String(t.t).trim())) return; const X = Math.floor((t.x - ox) / c), Y = Math.floor((t.y - oy) / c), l = X < 0 || Y < 0 || X >= W || Y >= H ? 0 : lab[Y * W + X]; if (l > 0) dims.set(root(l), (dims.get(root(l)) || 0) + 1); });
+      const L = [...R].filter(([k, b]) => k < n && !isOut(k) && b[4] * c * c >= 0.8);
+      L.forEach(([k, a]) => { const A = a[4] * c * c, d = dims.get(k) || 0; if (A > 100 || d >= 3 && d / A >= 0.9 || L.some(([j, b]) => j !== k && b[4] >= a[4] * 0.35 && b[0] > a[0] && b[1] > a[1] && b[2] < a[2] && b[3] < a[3])) res.add(k); });
+      return res;
+    },
+    /* 扉の無い広い通り抜けで分かれた床を、1つの部屋に戻す（線の分けられない図面だけ）。見えない線だけで仕切られた長さが 1.2m 以上、
+     * または 85cm 以上で小さい方が 3㎡ 未満（普通の扉の幅と区別が付かないので、小さい方だけ）。名前が両方にある時は触らない */
+    passage({ lab, W, H, c, cnt, root, parent, isOut, line, nameOf = new Map(), not = new Set() }) {
+      const n = cnt.length, len = new Map(), size = new Float64Array(n), name = new Set();
+      for (let l = 1; l < n; l++) { size[root(l)] += cnt[l] * c * c; if (nameOf.has(l)) name.add(root(l)); }
+      const scan = (N, L, at) => { for (let i = 0; i < N; i++) { let last = 0, gap = 0, ok = true; for (let j = 0; j < L; j++) { const k = at(i, j), l = lab[k]; if (l === -2) { gap++; if (line[k] !== 2) ok = false; continue; }
+        if (l > 0) { if (last > 0 && gap && gap <= 5 && ok) { const a = root(last), b = root(l); if (a !== b) { const q = Math.min(a, b) * n + Math.max(a, b); len.set(q, (len.get(q) || 0) + 1); } } last = l; } else last = 0; gap = 0; ok = true; } } };
+      const hor = len; scan(W, H, (x, y) => y * W + x); const h = new Map(hor); len.clear(); scan(H, W, (y, x) => y * W + x);
+      const best = new Map(len); h.forEach((v, q) => best.set(q, Math.max(v, best.get(q) || 0)));
+      [...best].sort((a, b) => b[1] - a[1]).forEach(([q, v]) => { const a = root(Math.floor(q / n)), b = root(q % n), L = v * c; if (a === b || isOut(a) || isOut(b) || not.has(a) || not.has(b) || name.has(a) && name.has(b)) return;
+        const lo = Math.min(size[a], size[b]); if (lo < 0.8 || !(L >= 1.2 || L >= 0.85 && lo < 3)) return;
+        parent[b] = a; size[a] += size[b]; if (name.has(b)) name.add(a); });
+    },
+    /* 洗面台・小便器などの下（台の線で切れた小さい所）を、その部屋の床に入れる（かつが決めた・どの図面でも。器具を見分けられない図面のため）。
+     * 0.6㎡ 以下・奥行 12cm 以上で、部屋の外枠の中（外へ出る時は、出る奥行が 35〜80cm の台だけ）にあり、線1本だけをはさんで部屋か台の続きに接している所。壁の厚み（4〜11cm）・窓や扉の枠（部屋の外枠の外）は当たらない */
+    under({ lab, W, H, c, cnt, edge, root, parent, isOut, line, not = new Set() }) {
+      const n = cnt.length, B = Array.from({ length: n }, () => [W, H, -1, -1]), R = Array.from({ length: n }, () => [W, H, -1, -1]), size = new Float64Array(n), touch = new Map();
+      const add = (b, x, y) => { if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; };
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const l = lab[y * W + x]; if (l > 0) { add(B[l], x, y); add(R[root(l)], x, y); size[root(l)] += c * c; } }
+      /* 台の切れ端は奥行 12cm 以上、短い物（60cm まで）は 6cm 以上。板の厚み（平均の幅 5cm 未満）は入れない */
+      const small = l => { const b = B[l], w = (b[2] - b[0] + 1) * c, h = (b[3] - b[1] + 1) * c, lo = Math.min(w, h), hi = Math.max(w, h); return cnt[l] > 0 && !isOut(l) && root(l) === l && !kept.has(l) && size[l] <= 0.6 && (lo >= 0.12 || lo >= 0.06 && hi <= 0.6) && cnt[l] / Math.max(1, edge[l] / 2) * c >= 0.05; };
+      const S = new Set(); for (let l = 1; l < n; l++) if (small(l)) S.add(l);
+      const hit = (a, b) => { if (!S.has(a)) return; if (!touch.has(a)) touch.set(a, new Map()); const m = touch.get(a); m.set(b, (m.get(b) || 0) + 1); };
+      const scan = (N, L, at) => { for (let i = 0; i < N; i++) { let last = 0, gap = 0, ok = true; for (let j = 0; j < L; j++) { const k = at(i, j), l = lab[k]; if (l === -2) { gap++; if (line[k] === 2) ok = false; continue; }
+        if (l > 0) { if (last > 0 && last !== l && gap && gap <= 3 && ok) { hit(last, l); hit(l, last); } last = l; } else last = 0; gap = 0; ok = true; } } };
+      scan(W, H, (x, y) => y * W + x); scan(H, W, (y, x) => y * W + x);
+      const e = Math.ceil(0.03 / c), inside = (b, r, a) => { const o = Math.max(r[0] - b[0], r[1] - b[1], b[2] - r[2], b[3] - r[3]); return o <= e || a <= 0.3 && o * c >= 0.35 && o * c <= 0.8; }, box = R.map(b => b.slice());
+      const room = new Set(); for (let l = 1; l < n; l++) if (cnt[l] && !isOut(l) && !not.has(root(l)) && (kept.has(root(l)) || cnt[l] * c * c >= 0.7 && cnt[l] / Math.max(1, edge[l] / 2) * c >= 0.25)) room.add(root(l));   // 壁の中（平均の幅 25cm 未満）には入れない
+      for (let go = true; go;) { go = false; S.forEach(l => { let best = 0, v = 0; (touch.get(l) || new Map()).forEach((k, m) => { const r = root(m); if (S.has(r) || !room.has(r) || k * c < 0.1 || !inside(B[l], box[r], size[l])) return; if (k > v) { v = k; best = r; } });
+        if (best) { parent[l] = best; S.delete(l); go = true; } }); }
     },
     /* 扉のある小さい囲い（便所のブース・SK・掃除道具入れ）：中に器具がいっぱいに描いてあると、まわりの床が細い輪になって「壁の中」と間違えられる。
      * 器具も足した形が、縦横とも 40cm 以上・4㎡ 以下のほぼ四角で、入口をふさぐ線が 40cm 以上付いていて、中の器具が 0.6㎡ までの物だけ、器具ごと1つの部屋にする */
