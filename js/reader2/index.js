@@ -33,7 +33,7 @@ export function shapeMarks(faces, marks = {}) {
   return out;
 }
 
-export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false, zones = [] } = {}) {
+export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false, zones = [], stairs = [] } = {}) {
   const J = joinTexts(texts);
   const A = analyzeFrame({ segs, faces, texts: J.texts, fixtures, doors });
   if (shapes) { const M = shapeMarks(faces, A.marks);
@@ -63,6 +63,14 @@ export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], d
       if (all.some(n => !STAIR_RE.test(n) && !/^E?PS/i.test(n))) return;
       if ((A.marks[f.i] || {}).s === 'hold') { A.stats.hold--; if (A.marks[f.i].type === 'small') A.stats.small--; }
       A.marks[f.i] = { s: 'out', type: k, why: { stair: '階段室です', ev: 'エレベーターです', ps: 'PS・EPS（配管・電気の通り道）です' }[k] + '（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
+    });
+    /* 階段の進む線（lines.js の stairPaths）が通っている、名前の無い区画＝階段・踊り場。広さが 線の長さ×3m より大きい所は、線が入口をかすめただけかもしれないので触らない */
+    P.forEach(f => {
+      const m = A.marks[f.i] || {}; if (!stairs.length || m.s === 'out' || f.name || J.texts.some(t => (classify(t.t) === 'room' && !STAIR_RE.test(nm(t.t)) || /^CH[=:≒]*[\d,]{4,5}$/i.test(nm(t.t))) && pip(t.x, t.y, f.poly))) return;
+      const inside = Math.max(...stairs.map(L => L.reduce((n, s) => { const l = Math.hypot(s[2] - s[0], s[3] - s[1]), k = Math.max(1, Math.ceil(l / 0.05)); let c = 0; for (let i = 0; i < k; i++) { const u = (i + 0.5) / k; if (pip(s[0] + (s[2] - s[0]) * u, s[1] + (s[3] - s[1]) * u, f.poly)) c++; } return n + l * c / k; }, 0)));
+      if (inside < 0.5 || f.area > inside * 3) return;
+      if (m.s === 'hold') { A.stats.hold--; if (m.type === 'small') A.stats.small--; }
+      A.marks[f.i] = { s: 'out', type: 'stair', why: '階段の進む向きの矢印が通っています（階段・踊り場と見て、工事の対象外にしています）' }; A.stats.out++; A.stats.stair = (A.stats.stair || 0) + 1;
     });
     /* 上下の階で同じ場所：PS・EPS・階段・EV は上から下まで通っているので、ほかの階で見つかった物と同じ位置・同じ大きさの、名前も器具も無い区画も対象外（かつが決めた・2026-12-24）。
      * 1枚に並べて描いた階どうしのずれは、ほかの区画も同じずれで3つ以上重なる時だけ本物と見る */

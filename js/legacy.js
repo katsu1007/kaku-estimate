@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings } from './reader2/lines.js';
+import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -90,7 +90,8 @@ export async function readWithFixtures(file, opt = {}) {
           /* 外すまとまりが無い時は、区画は探し直さずに、形（角が斜めに切れる所）だけ作り直す */
           E.__kxOff = off; E.__kxPoly = facePoly;
           /* 探し直す時だけ：×印の線・照明の記号と配線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
-          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs), ...hide] : [];
+          const stairs = off.length ? stairPaths(raw.segs) : [];     // 階段の進む線（踊り場を2つに切るので外し、階段の印に使う）
+          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs), ...stairs.flatMap(q => q.hide), ...hide] : [];
           /* 流し・洗面台・SK の場所：器具を形で見分け直す図面ではその結果、それ以外は今の読み取りの器具。傾いた図面は座標が違うので使わない */
           let ents = null, wet = out.fixtures || [];
           if (out.wallLayers) {
@@ -109,7 +110,9 @@ export async function readWithFixtures(file, opt = {}) {
           E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0,hk=RG.hatch,c0=rgCompute0,c1=rgCompute;try{if(re){RG.hatch=new Set([...(hk||[]),...window.__kxX]);
             rgCompute0=(0,eval)('('+window.__kxSrc+')');rgCompute=(0,eval)('('+window.__kxSrc2+')');
             window.__kxOff.forEach(i=>{RG.groups[i].on=false});rgCompute()}
-            window.rgFacePoly=f=>window.__kxPoly(RG&&RG.grid,f)||fp(f);window.__kxP2=KakuEngine.plan()}finally{window.rgFacePoly=fp;rgCompute0=c0;rgCompute=c1;RG.hatch=hk;if(re){RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}}})()`);
+            window.rgFacePoly=f=>window.__kxPoly(RG&&RG.grid,f)||fp(f);window.__kxP2=KakuEngine.plan();
+            /* 開口（壁の線が無い所）を探すための線：plan() の線は 9,000 本を超えると間引かれて、壁の無い所が増えて見えるので、間引く前の線に替える */
+            if(window.__kxP2){const M=rgM(),on=new Set(RG.groups.filter(g=>g.on).map(g=>g.key)),S=[];RG.segs.forEach((s,i)=>{if(!on.has(gkey(s))||(RG.autoHatch&&RG.hatch&&RG.hatch.has(i)))return;const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M);S.push([a[0],a[1],b[0],b[1]])});window.__kxP2.segs=S}}finally{window.rgFacePoly=fp;rgCompute0=c0;rgCompute=c1;RG.hatch=hk;if(re){RG.groups.forEach((g,i)=>{g.on=keep[i]});rgCompute()}}})()`);
           const P2 = E.__kxP2; E.__kxP2 = null;
           if (P2 && P2.faces && P2.faces.length) {
             W.__kxP2 = P2;
@@ -119,7 +122,7 @@ export async function readWithFixtures(file, opt = {}) {
               return JSON.stringify({open,faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])}))})})()`));
             W.__kxP2 = null;
             if (back.length && flat) coverOpenings(R2.open, back.map(i => raw.segs[i]));
-            out.v2 = { faces: R2.faces, open: zones.length ? cutOpenings(R2.faces, R2.open, zones.flatMap(z => z.cut)) : R2.open, off, zones: zones.map(z => z.box) };
+            out.v2 = { faces: R2.faces, open: zones.length ? cutOpenings(R2.faces, R2.open, zones.flatMap(z => z.cut)) : R2.open, off, zones: zones.map(z => z.box), stairs: flat ? stairs.map(q => q.path) : [] };
             /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
             if (ents) {
               try {

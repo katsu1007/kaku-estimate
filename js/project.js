@@ -931,7 +931,7 @@ function stepRooms(ctx) {
           const op2 = {}; let drop = 0;
           Object.keys(res.v2.open || {}).forEach(k => { const f = P2.faces.find(x => String(x.i) === k), runs = res.v2.open[k], g = runs.filter(r => r.ty !== 'd').reduce((t, r) => t + r.len, 0);
             const cutL = runs.filter(r => r.cut).reduce((t, r) => t + r.len, 0), keep = f && g - cutL >= (Number(f.peri) || 0) * 0.3 ? (drop++, runs.filter(r => r.ty === 'd' || r.cut)) : runs; if (keep.length) op2[k] = keep; });
-          p.drawing.v2 = { faces: P2.faces, ...(res.v2.fixtures ? { fixtures: res.v2.fixtures } : {}), open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.v2.fixtures || res.fixtures || [], doors: res.doorList || [], shapes: true, zones: res.v2.zones || [] }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
+          p.drawing.v2 = { faces: P2.faces, ...(res.v2.fixtures ? { fixtures: res.v2.fixtures } : {}), open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.v2.fixtures || res.fixtures || [], doors: res.doorList || [], shapes: true, zones: res.v2.zones || [], stairs: res.v2.stairs || [] }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${res.fixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
       } catch (err) {

@@ -389,3 +389,17 @@ test('間仕切りがある所は開口にしない：重なる分だけ取る�
   const o = coverOpenings({ 1: [{ ty: 'g', len: 5, a: [3, 0], b: [3, 5], n: [1, 0] }, { ty: 'd', len: 0.8, a: [3, 1], b: [3, 1.8], n: [1, 0] }, { ty: 'g', cut: true, len: 2, a: [3, 0], b: [3, 2], n: [1, 0] }], 2: [{ ty: 'g', len: 1, a: [3.1, 1], b: [3.1, 2], n: [-1, 0] }] }, [[2.95, 0, 2.95, 3]]);
   assert.deepEqual(o[1].map(r => [r.ty, r.len]), [['g', 1.97], ['d', 0.8], ['g', 2]]); assert.equal(o[2], undefined);
 });
+import { stairPaths } from '../js/reader2/lines.js';
+test('階段の進む線：踏み板を横切って矢印で終わる線だけ。寸法線（両端が矢印）・踏み板の無い矢印では拾わない', () => {
+  const tread = Array.from({ length: 9 }, (_, i) => [0, i * 0.27, 1.2, i * 0.27]), arr = (x, y, d) => [[x, y, x - 0.05, y + 0.12 * d], [x, y, x + 0.05, y + 0.12 * d]];
+  const path = [[0.6, -0.2, 0.6, 2.8], [0.6, 2.8, 2, 2.8], [2, 2.8, 2, 2.3]], zig = [[1.4, 2.4, 2.2, 2.25], [2.2, 2.25, 2.1, 2], [2.1, 2, 2.8, 1.8]];
+  const S = [...tread, ...path, ...arr(2, 2.3, 1), ...zig], R = stairPaths(S);
+  assert.equal(R.length, 1); assert.deepEqual([...R[0].hide].sort((a, b) => a - b), [9, 10, 11, 12, 13]);
+  assert.equal(stairPaths([...tread, [0.6, -0.2, 0.6, 2.8], ...arr(0.6, 2.8, -1), ...arr(0.6, -0.2, 1)]).length, 0);
+  assert.equal(stairPaths([...path, ...arr(2, 2.3, 1)]).length, 0);
+});
+test('階段の進む線が通る区画：名前の無い踊り場は対象外、名前がある物入・線がかすめただけの大きい部屋は触らない', () => {
+  const box = (i, x, y, w, h, name = '') => ({ i, name, area: w * h, peri: 2 * (w + h), poly: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+  const A = analyzeAll({ faces: [box(1, 0, 2.3, 1.3, 1.2), box(2, 1.4, 2, 1.3, 1.5, '階段下物入'), box(3, -8, -6, 10, 6)], shapes: true, stairs: [[[0.6, -0.7, 0.6, 2.8], [0.6, 2.8, 2, 2.8], [2, 2.8, 2, 2.3]]] });
+  assert.equal(A.marks[1].type, 'stair'); assert.equal(A.marks[2], undefined); assert.equal((A.marks[3] || {}).type === 'stair', false);
+});

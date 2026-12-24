@@ -221,6 +221,31 @@ export function lampMarks(segs) {
   return [...out];
 }
 
+/* 階段の進む線：矢印で終わる縦・横につながった線で、同じ間隔（20〜35cm）に並ぶ踏み板を5本以上、真ん中寄りで横切る物。「階段」の字が無くても、階段と踊り場が分かる。
+ * 両端が矢印の線（寸法線）は使わない。戻り：[{ path: [[x1, y1, x2, y2], …], hide: [線の番号] }]。hide は進む線と矢印（床の区切りではない）。切断線（ギザギザ）は、階段とその下の物入の境目なので外さない（外すと、残った踏み板が床の切り込みになる） */
+export function stairPaths(segs) {
+  const E = new Map(), K = (x, y) => Math.round(x * 50) + ',' + Math.round(y * 50), len = s => Math.hypot(s[2] - s[0], s[3] - s[1]);
+  segs.forEach((s, i) => { [[s[0], s[1], 0], [s[2], s[3], 1]].forEach(([x, y, e]) => { const k = K(x, y); if (!E.has(k)) E.set(k, []); E.get(k).push([i, e, x, y]); }); });
+  const at = (x, y) => { const o = [], a = Math.round(x * 50), b = Math.round(y * 50); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) (E.get((a + i) + ',' + (b + j)) || []).forEach(q => { if (Math.hypot(q[2] - x, q[3] - y) <= 0.01) o.push(q); }); return o; };
+  const axis = s => Math.abs(s[3] - s[1]) <= 0.004 ? 0 : Math.abs(s[2] - s[0]) <= 0.004 ? 1 : -1, other = (s, e) => e ? [s[0], s[1]] : [s[2], s[3]];
+  /* 矢印：線の端に、後ろへ開く短い斜めの線が両側に1本ずつ */
+  const arrow = (i, x, y) => { const s = segs[i], v = axis(s), l = len(s), back = Math.hypot(s[0] - x, s[1] - y) < 0.011 ? [s[2] - s[0], s[3] - s[1]] : [s[0] - s[2], s[1] - s[3]], side = { 1: [], '-1': [] };
+    at(x, y).forEach(([j, e]) => { if (j === i) return; const q = segs[j], m = len(q); if (m < 0.04 || m > 0.4 || axis(q) >= 0) return; const o = other(q, e), dx = o[0] - x, dy = o[1] - y, c = (dx * back[0] + dy * back[1]) / (m * l); if (c < 0.6) return; side[(v ? dx : dy) > 0 ? 1 : -1].push(j); });
+    return side[1].length && side[-1].length ? [...side[1], ...side[-1]] : null; };
+  const flat = [[], []]; segs.forEach(s => { const v = axis(s), l = len(s); if (v >= 0 && l >= 0.6 && l <= 4) flat[v].push(v ? [s[0], Math.min(s[1], s[3]), Math.max(s[1], s[3])] : [s[1], Math.min(s[0], s[2]), Math.max(s[0], s[2])]); });
+  const treads = s => { const v = axis(s), w = 1 - v, c = s[w], a = Math.min(s[v], s[v + 2]), b = Math.max(s[v], s[v + 2]), P = [...new Set(flat[w].filter(q => q[0] >= a - 0.02 && q[0] <= b + 0.02 && c - q[1] >= 0.15 && q[2] - c >= 0.15).map(q => Math.round(q[0] * 1000) / 1000))].sort((x, y) => x - y);
+    return P.some((p, i) => P.slice(i + 1).some(q => { const d = q - p; if (d < 0.2 || d > 0.35) return false; let n = 2; while (P.some(r => Math.abs(r - p - d * n) <= 0.012)) n++; return n >= 5; })); };
+  const out = [], used = new Set();
+  segs.forEach((s, i) => { if (axis(s) < 0 || len(s) < 0.3 || used.has(i)) return;
+    [0, 1].forEach(e => { const x = s[e * 2], y = s[e * 2 + 1], A = arrow(i, x, y); if (!A || used.has(i)) return;
+      const chain = [i]; let cur = i, p = other(s, e);
+      for (let k = 0; k < 6; k++) { const n = at(...p).filter(([j]) => !chain.includes(j) && axis(segs[j]) >= 0 && axis(segs[j]) !== axis(segs[cur]) && len(segs[j]) >= 0.3); if (n.length !== 1) break; cur = n[0][0]; chain.push(cur); p = other(segs[cur], n[0][1]); }
+      if (arrow(cur, ...p) || !chain.some(j => len(segs[j]) >= 1 && treads(segs[j]))) return;
+      chain.forEach(j => used.add(j));
+      out.push({ path: chain.map(j => segs[j].slice(0, 4)), hide: [...chain, ...A] }); }); });
+  return out;
+}
+
 /* 「工事対象外」と書いてある囲い（かつが決めた・2026-12-24：どの図面でも㎡から外す）：大きい×印（斜めの線2本。点線でもよい）の中に、その字がある所。
  * 戻り：[{ box: [x0, y0, x1, y1], cut: [[x1, y1, x2, y2], …] }]。box はすぐ外のカーテンなどの線（35cm 以内）まで広げる。cut は、壁が無い辺（部屋を切り分ける線。両端は近くの壁まで延ばす）
  *   segs [[x1, y1, x2, y2, …], …]（m。点線も入れる）、texts [{ t, x, y }]、kept 壁として使っている線か(線, 番号) */
