@@ -4,7 +4,7 @@ import { roomGeom, lineQty, netQty, totals, check, MEASURES, KINDS, isRoomBased,
 import { workChecks } from './workcheck.js';
 import { makerLinks } from './makers.js';
 import { analyzeAll as analyzeFrame } from './reader2/index.js';
-import { groupRoles, ROLE } from './reader2/lines.js';
+import { groupRoles, furniture, ROLE } from './reader2/lines.js';
 import { modelFor } from './reader2/text.js';
 import { SYS, MANY, sysOptions, rebuild, PIPE_LOSS } from './piping.js';
 import { importDrawing, groupGeom, planCH, orderFaces as orderFacesOf } from './drawing.js';
@@ -912,7 +912,7 @@ function stepRooms(ctx) {
             try { const A1 = analyzeFrame({ segs: out.longSegs && out.longSegs.length ? out.longSegs : out.plan.segs, faces: out.plan.faces, texts: out.texts || [], fixtures: out.fixtures || [], doors: out.doorList || [] });
               const g = groupRoles({ segs: raw.segs, groups: raw.groups, texts: out.texts || [], regions: A1.regions });
               out.roles = {}; Object.keys(g.off).forEach(i => { const r = g.off[i], o = g.stats.find(x => x.gi === +i); out.roles[r] = (out.roles[r] || 0) + (o ? o.n : 0); });
-              if (g.layers) out.wallLayers = g.layers;
+              if (g.layers) { out.wallLayers = g.layers; out.wallOther = g.stats.filter(o => g.off[o.gi] === 'other' && !furniture(o)).map(o => o.gi); }
               return Object.keys(g.off).map(Number);
             } catch (e2) { console.warn('線の役割を見分けられませんでした', e2); return []; } } });
           orderFacesOf(res.plan); res.plan.order = 2;

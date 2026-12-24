@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks, lampMarks } from './reader2/lines.js';
+import { crossMarks, lampMarks, partitionLines, capLines } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -77,12 +77,20 @@ export async function readWithFixtures(file, opt = {}) {
         const E = W.document.getElementById('engineFrame').contentWindow;
         const raw = JSON.parse(E.eval(`(()=>{const M=rgM(),ix=new Map(RG.groups.map((g,i)=>[g.key,i])),q=v=>Math.round(v*1000)/1000;
           return JSON.stringify({groups:RG.groups.map(g=>({layer:g.layer,on:!!g.on})),segs:RG.segs.map(s=>{const a=KAKU_rerot([s[1]*M,s[2]*M],M),b=KAKU_rerot([s[3]*M,s[4]*M],M),i=ix.get(gkey(s));return [q(a[0]),q(a[1]),q(b[0]),q(b[1]),i==null?-1:i]})})})()`));
-        const off = (opt.regroup(out, raw) || []).filter(i => raw.groups[i] && raw.groups[i].on);
+        let off = (opt.regroup(out, raw) || []).filter(i => raw.groups[i] && raw.groups[i].on);
+        /* 壁のまとまりだけを残した図面：外した線の中の、間仕切り壁と壁の端をふさぐ線だけを拾い戻す（そのまとまりは「使う」に戻して、ほかの線を1本ずつ外す） */
+        let back = [], hide = [];
+        if (out.wallLayers && off.length) {
+          const gone0 = new Set(off), other = new Set(out.wallOther || []);
+          const kept = s => s[4] >= 0 && raw.groups[s[4]].on && !gone0.has(s[4]), from = s => other.has(s[4]);
+          back = partitionLines(raw.segs, kept, from); { const b0 = new Set(back); back.push(...capLines(raw.segs, (s, i) => kept(s) || b0.has(i), from)); }
+          if (back.length) { const bs = new Set(back), bg = new Set(back.map(i => raw.segs[i][4])); off = off.filter(i => !bg.has(i)); raw.segs.forEach((s, i) => { if (bg.has(s[4]) && !bs.has(i)) hide.push(i); }); }
+        }
         {
           /* 外すまとまりが無い時は、区画は探し直さずに、形（角が斜めに切れる所）だけ作り直す */
           E.__kxOff = off; E.__kxPoly = facePoly;
           /* 探し直す時だけ：×印の線・照明の記号と配線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
-          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs)] : [];
+          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs), ...hide] : [];
           /* 流し・洗面台・SK の場所：器具を形で見分け直す図面ではその結果、それ以外は今の読み取りの器具。傾いた図面は座標が違うので使わない */
           let ents = null, wet = out.fixtures || [];
           if (out.wallLayers) {
@@ -112,7 +120,7 @@ export async function readWithFixtures(file, opt = {}) {
             /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
             if (ents) {
               try {
-                const gone = new Set(off), walls = raw.segs.filter(s => s[4] >= 0 && raw.groups[s[4]].on && !gone.has(s[4]));
+                const gone = new Set(off), hid = new Set(hide), walls = raw.segs.filter((s, i) => s[4] >= 0 && raw.groups[s[4]].on && !gone.has(s[4]) && !hid.has(i));
                 const fx = findFixtures({ ents, layers: out.wallLayers, faces: out.v2.faces, walls });
                 if (fx.length) out.v2.fixtures = fx;
               } catch (e) { console.warn('器具の見分け直しに失敗', e); }

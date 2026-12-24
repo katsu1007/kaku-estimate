@@ -93,6 +93,53 @@ export function groupRoles(input) {
   return { off, stats: st, ...(layers ? { layers } : {}) };
 }
 
+/* 壁のまとまりだけを残した図面で、外した線の中から間仕切り壁だけを拾い戻す（改修で新しく作る間仕切りは、元の壁と別のレイヤー・色で描いてあることが多い）。
+ * 間仕切り：3〜13cm 離れて並ぶ、長さがそろった縦・横の2本線（60cm 以上）で、両端とも、残した線（壁・建具）か、別の間仕切りの端に付いている物。
+ * つながった間仕切りが、残した線に2か所以上で付いている時だけ（机・棚の2本線は壁から壁へ渡らないので当たらない）。戻りは線の番号
+ *   segs [[x1, y1, x2, y2, まとまりの番号], …]（m）、kept 残した線か(線)、from 拾い戻してよい線か(線) */
+export const furniture = o => o.n >= 700 && o.mean < 0.12;      // 家具だらけのまとまり（細かい線がたくさん）。置き型のパーテーション（FZR：1735H など）が入っているので、間仕切りを拾わない
+export function partitionLines(segs, kept, from) {
+  const near = 0.06, L = [[], []], cell = new Map(), key = (a, b) => a + ',' + b;
+  segs.forEach((s, i) => {
+    const w = Math.abs(s[2] - s[0]), h = Math.abs(s[3] - s[1]);
+    if (kept(s)) { const a0 = Math.floor(Math.min(s[0], s[2]) - near), a1 = Math.floor(Math.max(s[0], s[2]) + near), b0 = Math.floor(Math.min(s[1], s[3]) - near), b1 = Math.floor(Math.max(s[1], s[3]) + near);
+      if ((a1 - a0 + 1) * (b1 - b0 + 1) <= 4000) for (let a = a0; a <= a1; a++) for (let b = b0; b <= b1; b++) { const k = key(a, b); if (!cell.has(k)) cell.set(k, []); cell.get(k).push(i); } return; }
+    if (!from(s) || Math.max(w, h) < 0.6 || Math.min(w, h) > 0.004) return;
+    L[w > h ? 0 : 1].push(w > h ? { i, at: s[1], a: Math.min(s[0], s[2]), b: Math.max(s[0], s[2]) } : { i, at: s[0], a: Math.min(s[1], s[3]), b: Math.max(s[1], s[3]) });
+  });
+  const P = [];
+  L.forEach((A, k) => { A.sort((p, q) => p.at - q.at); A.forEach((p, n) => { for (let j = n + 1; j < A.length && A[j].at - p.at <= 0.13; j++) { const q = A[j], d = q.at - p.at; if (d < 0.025 || Math.abs(p.a - q.a) > d + 0.02 || Math.abs(p.b - q.b) > d + 0.02) continue;
+    P.push({ hor: !k, l: [p.i, q.i], lo: p.at, hi: q.at, a: Math.min(p.a, q.a), b: Math.max(p.b, q.b) }); } }); });
+  const rect = (p, v) => p.hor ? [v - near, p.lo - near, v + near, p.hi + near] : [p.lo - near, v - near, p.hi + near, v + near], full = p => p.hor ? [p.a, p.lo, p.b, p.hi] : [p.lo, p.a, p.hi, p.b];
+  const cut = (s, r) => { let t0 = 0, t1 = 1; const dx = s[2] - s[0], dy = s[3] - s[1]; for (const [p, q] of [[-dx, s[0] - r[0]], [dx, r[2] - s[0]], [-dy, s[1] - r[1]], [dy, r[3] - s[1]]]) { if (Math.abs(p) < 1e-9) { if (q < 0) return false; } else { const t = q / p; if (p < 0) t0 = Math.max(t0, t); else t1 = Math.min(t1, t); if (t0 > t1) return false; } } return true; };
+  const onWall = r => { for (let a = Math.floor(r[0]); a <= Math.floor(r[2]); a++) for (let b = Math.floor(r[1]); b <= Math.floor(r[3]); b++) if ((cell.get(key(a, b)) || []).some(i => cut(segs[i], r))) return true; return false; };
+  const hit = (r, q) => r[0] <= q[2] && r[2] >= q[0] && r[1] <= q[3] && r[3] >= q[1];
+  /* 残した線に沿って（15cm 以内・長さの7割以上）並ぶ物は、窓ぎわの棚や壁に付いた物なので、間仕切りにしない */
+  const along = p => { const u = p.hor ? 0 : 1, w = 1 - u, by = new Map(), r = p.hor ? [p.a, p.lo - 0.15, p.b, p.hi + 0.15] : [p.lo - 0.15, p.a, p.hi + 0.15, p.b];
+    for (let a = Math.floor(r[0]); a <= Math.floor(r[2]); a++) for (let b = Math.floor(r[1]); b <= Math.floor(r[3]); b++) (cell.get(key(a, b)) || []).forEach(i => { const s = segs[i]; if (Math.abs(s[w] - s[w + 2]) > 0.004 || s[w] < p.lo - 0.15 || s[w] > p.hi + 0.15) return; const c = Math.min(p.b, Math.max(s[u], s[u + 2])) - Math.max(p.a, Math.min(s[u], s[u + 2])); if (c > 0) by.set(i, c); });
+    const at = new Map(); by.forEach((c, i) => { const k = Math.round(segs[i][w] * 50); at.set(k, (at.get(k) || 0) + c); }); return [...at.values()].some(c => c >= (p.b - p.a) * 0.7); };
+  for (let i = P.length - 1; i >= 0; i--) if (along(P[i])) P.splice(i, 1);
+  P.forEach(p => { p.end = [p.a, p.b].map(v => { const r = rect(p, v); return { wall: onWall(r), to: [] , r }; }); });
+  P.forEach(p => p.end.forEach(e => { P.forEach(q => { if (q !== p && !q.l.some(i => p.l.includes(i)) && hit(e.r, full(q))) e.to.push(q); }); }));
+  let live = new Set(P);
+  for (let go = true; go;) { go = false; live.forEach(p => { if (!p.end.every(e => e.wall || e.to.some(q => live.has(q)))) { live.delete(p); go = true; } }); }
+  const out = new Set(), seen = new Set();
+  live.forEach(p => { if (seen.has(p)) return; const st = [p], C = []; seen.add(p); while (st.length) { const q = st.pop(); C.push(q); live.forEach(o => { if (!seen.has(o) && (q.end.some(e => e.to.includes(o)) || o.end.some(e => e.to.includes(q)))) { seen.add(o); st.push(o); } }); }
+    if (C.reduce((n, q) => n + q.end.filter(e => e.wall).length, 0) >= 2) C.forEach(q => q.l.forEach(i => out.add(i))); });
+  return [...out];
+}
+
+/* 壁の端をふさぐ短い線（扉の枠・壁の小口。8〜35cm。それより短いのは扉の板の厚み）を拾い戻す：両端とも、残した線（拾い戻した間仕切りも）の端に 2.5cm 以内で付いている物だけ。
+ * これが無いと、部屋の床が壁の中へつながってしまう。戻りは線の番号 */
+export function capLines(segs, kept, from) {
+  const T = 0.025, m = new Map(), key = (a, b) => a + ',' + b;
+  segs.forEach((s, i) => { if (!kept(s, i)) return; [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => { const k = key(Math.floor(x / 0.1), Math.floor(y / 0.1)); if (!m.has(k)) m.set(k, []); m.get(k).push([x, y, i]); }); });
+  const at = (x, y) => { const r = [], a = Math.floor(x / 0.1), b = Math.floor(y / 0.1); for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) (m.get(key(a + u, b + v)) || []).forEach(q => { if (Math.hypot(q[0] - x, q[1] - y) <= T) r.push(q[2]); }); return r; };
+  const out = []; segs.forEach((s, i) => { if (kept(s, i) || !from(s)) return; const w = Math.abs(s[2] - s[0]), h = Math.abs(s[3] - s[1]), l = Math.hypot(w, h); if (l < 0.08 || l > 0.35 || Math.min(w, h) > 0.004) return;
+    const a = at(s[0], s[1]), b = at(s[2], s[3]); if (a.length && b.some(j => a.some(k => k !== j))) out.push(i); });
+  return out;
+}
+
 /* 吹抜・エレベーターの×印：斜めの線2本で、4つの端が縦横のそろった四角の角になっている物。壁ではないので区画探しから外す。戻りは線の番号
  * segs：[[x1, y1, x2, y2], …]（m） */
 export function crossMarks(segs) {
