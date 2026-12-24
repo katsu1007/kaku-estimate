@@ -345,3 +345,19 @@ test('部屋の色：隣の部屋と同じ色にしない。番号は重ねな�
   const o = Array.from({ length: 8 }, (_, i) => ({ color: i, polys: B(i ? 100 + i * 5 : 1.1) })); const c = pickColor(B(0), o);
   assert.ok(!o.some(q => q.color === c)); assert.notEqual(c % 8, 0); assert.equal(pickColor(B(50), o), 8); assert.equal(pickColor(B(0), []), 0);
 });
+import { lampMarks } from '../js/reader2/lines.js';
+test('照明の記号と配線は外す。丸の無い四角・太い四角・壁に突き当たる線は残す', () => {
+  const ring = (x, y, r) => Array.from({ length: 24 }, (_, i) => { const a = i * Math.PI / 12, b = a + Math.PI / 12; return [x + r * Math.cos(a), y + r * Math.sin(a), x + r * Math.cos(b), y + r * Math.sin(b)]; });
+  const box = (x, y, w, h) => [[x, y, x + w, y], [x + w, y, x + w, y + h], [x + w, y + h, x, y + h], [x, y + h, x, y]];
+  const S = [...box(0, 0, 1.24, 0.22), ...ring(0.62, 0.11, 0.11), [1.24, 0.11, 2, 0.11], [2, 0.11, 2, 1], ...ring(2, 1.05, 0.05)];       // 照明 0〜3・丸 4〜27・配線 28,29・スイッチ
+  const wall = S.length, T = [...S, [-1, -1, 5, -1], [0.3, 0, 0.3, -1], ...box(6, 0, 1.24, 0.22), ...box(9, 0, 0.6, 0.5), ...ring(9.3, 0.25, 0.2)], r = new Set(lampMarks(T));
+  for (let i = 0; i < 30; i++) assert.ok(r.has(i), '外す ' + i); for (let i = wall; i < T.length; i++) assert.ok(!r.has(i), '残す ' + i);
+  const o = [...ring(0, 0, 0.09), [-0.03, -0.08, -0.03, 0.08], [0.03, -0.08, 0.03, 0.08], ...ring(3, 0, 0.09)], q = new Set(lampMarks(o));   // コンセントは外す。中に線が無い丸（たて管）は残す
+  for (let i = 0; i < o.length; i++) assert.equal(q.has(i), i < 26);
+});
+test('カウンターの下：図に「カウンター」と書いてある台だけ、部屋の床に入れる', () => {
+  const run = t => { const c = 0.02, W = 200, H = 150, lab = new Int32Array(W * H).fill(-2), line = new Uint8Array(W * H).fill(1); for (let y = 5; y < 145; y++) for (let x = 5; x < 195; x++) if (y !== 20) lab[y * W + x] = y < 20 ? 2 : 1;
+    const cnt = [0, 0, 0], parent = [0, 1, 2]; lab.forEach(l => { if (l > 0) cnt[l]++; }); const root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+    makeHooks({ mixed: true }).under({ lab, W, H, c, cnt, edge: [0, 660, 410], root, parent, isOut: () => false, line, texts: [{ t, x: 1.5, y: 0.5 }] }); return root(2) === 1; };
+  assert.equal(run('カウンター'), true); assert.equal(run('倉庫'), false);
+});

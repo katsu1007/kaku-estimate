@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks } from './reader2/lines.js';
+import { crossMarks, lampMarks } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -81,8 +81,8 @@ export async function readWithFixtures(file, opt = {}) {
         {
           /* 外すまとまりが無い時は、区画は探し直さずに、形（角が斜めに切れる所）だけ作り直す */
           E.__kxOff = off; E.__kxPoly = facePoly;
-          /* 探し直す時だけ：×印の線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
-          E.__kxX = off.length ? crossMarks(raw.segs) : [];
+          /* 探し直す時だけ：×印の線・照明の記号と配線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
+          E.__kxX = off.length ? [...crossMarks(raw.segs), ...lampMarks(raw.segs)] : [];
           /* 流し・洗面台・SK の場所：器具を形で見分け直す図面ではその結果、それ以外は今の読み取りの器具。傾いた図面は座標が違うので使わない */
           let ents = null, wet = out.fixtures || [];
           if (out.wallLayers) {
