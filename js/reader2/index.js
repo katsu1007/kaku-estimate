@@ -38,19 +38,26 @@ export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], d
   if (shapes) { const M = shapeMarks(faces, A.marks); Object.assign(A.marks, M); A.stats.hold += Object.keys(M).length; A.stats.shapes = Object.keys(M).length;
     /* 小さい切れ端：1.3㎡ 未満で、部屋の名前も器具もドアも無い区画（窓のくぼみ・壁の中・柱の横など） */
     const near = (p, P) => P.some((a, i) => { const b = P[(i + 1) % P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy, t = l ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)) : 0; return Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dy * t) < 0.15; });
+    /* 器具の形は区画から抜けていることがあるので、区画の外枠に真ん中が入っているかで見る */
+    const inBox = (x, P) => { const a = (x.b[0] + x.b[2]) / 2, b = (x.b[1] + x.b[3]) / 2, xs = P.map(q => q[0]), ys = P.map(q => q[1]); return a >= Math.min(...xs) && a <= Math.max(...xs) && b >= Math.min(...ys) && b <= Math.max(...ys); };
+    const nook = f => { const P = f.poly, xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+      if (Math.min(x1 - x0, y1 - y0) > 0.9) return false;
+      return [[x1, my, 1, 0], [x0, my, -1, 0], [mx, y1, 0, 1], [mx, y0, 0, -1]].some(([x, y, dx, dy]) => { for (let d = 0.1; d <= 3; d += 0.1) if (faces.some(g => g && g !== f && g.poly && g.poly.length >= 3 && pip(x + dx * d, y + dy * d, g.poly))) return false; return true; }); };
     faces.forEach(f => { if (!f || !f.poly || f.name || A.marks[f.i] || !(f.area < 1.3)) return;
-      if (J.texts.some(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly)) || fixtures.some(x => x && x.b && x.t !== 'other' && pip((x.b[0] + x.b[2]) / 2, (x.b[1] + x.b[3]) / 2, f.poly)) || doors.some(d => d && (d.m || d.c) && (pip(...(d.m || d.c), f.poly) || near(d.c || d.m, f.poly)))) return;
+      if (J.texts.some(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly)) || fixtures.some(x => x && x.b && x.t !== 'other' && inBox(x, f.poly)) || doors.some(d => d && (d.m || d.c) && (pip(...(d.m || d.c), f.poly) || near(d.c || d.m, f.poly)))) return;
+      /* 窓ぎわのくぼみ：奥行 90cm 以下で、どこかの辺の向こう 3m に区画が1つも無い（外の壁に付いている）。据え付けの所なので対象外（かつが決めた・2026-12-24。どの図面でも） */
+      if (nook(f)) { A.marks[f.i] = { s: 'out', type: 'nook', why: '窓ぎわ・外の壁ぎわの小さいくぼみです（据え付けの所と見て、工事の対象外にしています）' }; A.stats.out++; A.stats.nook = (A.stats.nook || 0) + 1; return; }
       A.marks[f.i] = { s: 'hold', type: 'small', why: '小さい区画で、部屋の名前・器具・ドアが見つかりません（窓のくぼみや壁の中かもしれません）' }; A.stats.hold++; A.stats.small = (A.stats.small || 0) + 1; }); }
-  /* 階段室・エレベーターは工事の対象外（かつが決めた・2026-12-24）。ほかの部屋の名前も入っている区画は、つながって1つになっただけかもしれないので触らない */
+  /* 階段室・エレベーター・PS・EPS は工事の対象外（かつが決めた・2026-12-24。どの図面でも）。ほかの部屋の名前も入っている区画は、つながって1つになっただけかもしれないので触らない */
   if (shapes) {
     const P = faces.filter(f => f && f.poly && f.poly.length >= 3).slice().sort((a, b) => a.area - b.area), hit = new Map(), nm = t => String(t).normalize('NFKC').replace(/\s+/g, '');
-    J.texts.forEach(t => { const n = nm(t.t), k = /^(屋?[内外]?階段室?|階段・?踊り?場)$/.test(n) ? 'stair' : /^(EV|ELV|エレベーター?)$/i.test(n) ? 'ev' : ''; if (!k) return; const f = P.find(q => pip(t.x, t.y, q.poly)); if (f && !hit.has(f)) hit.set(f, k); });
+    J.texts.forEach(t => { const n = nm(t.t), k = /^(屋?[内外]?階段室?|階段・?踊り?場)$/.test(n) ? 'stair' : /^(EV|ELV|エレベーター?)$/i.test(n) ? 'ev' : /^(PS|EPS|PS[・\/,]EPS|EPS[・\/,]PS|パイプ(スペース|シャフト))$/i.test(n) ? 'ps' : ''; if (!k) return; const f = P.find(q => pip(t.x, t.y, q.poly)) || P.find(q => pip(t.x + 0.2, t.y + 0.1, q.poly)); if (f && !hit.has(f)) hit.set(f, k); });
     hit.forEach((k, f) => {
-      if ((A.marks[f.i] || {}).s === 'out' || f.area > 40) return;
+      if ((A.marks[f.i] || {}).s === 'out' || f.area > (k === 'ps' ? 10 : 40)) return;
       const kids = P.filter(g => g !== f && g.area < f.area * 0.9), all = J.texts.filter(t => classify(t.t) === 'room' && pip(t.x, t.y, f.poly) && !kids.some(g => pip(t.x, t.y, g.poly))).map(t => nm(t.t)).concat(f.name ? nm(f.name).split('・') : []);
-      if (all.some(n => !STAIR_RE.test(n))) return;
-      if ((A.marks[f.i] || {}).s === 'hold') A.stats.hold--;
-      A.marks[f.i] = { s: 'out', type: k, why: k === 'stair' ? '階段室です（工事の対象外にしています）' : 'エレベーターです（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
+      if (all.some(n => !STAIR_RE.test(n) && !/^E?PS/i.test(n))) return;
+      if ((A.marks[f.i] || {}).s === 'hold') { A.stats.hold--; if (A.marks[f.i].type === 'small') A.stats.small--; }
+      A.marks[f.i] = { s: 'out', type: k, why: { stair: '階段室です', ev: 'エレベーターです', ps: 'PS・EPS（配管・電気の通り道）です' }[k] + '（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
     });
   }
   const kinds = {}; J.texts.forEach(t => { const k = classify(t.t); kinds[k] = (kinds[k] || 0) + 1; });

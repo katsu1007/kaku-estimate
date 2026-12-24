@@ -83,7 +83,18 @@ export async function readWithFixtures(file, opt = {}) {
           E.__kxOff = off; E.__kxPoly = facePoly;
           /* 探し直す時だけ：×印の線を外し（ハッチと同じ扱い）、部品の関数を、決まりを足した写しに一時的に替える（patch.js。部品のファイルは変えない） */
           E.__kxX = off.length ? crossMarks(raw.segs) : [];
-          E.__kxH = makeHooks(); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src;
+          /* 流し・洗面台・SK の場所：器具を形で見分け直す図面ではその結果、それ以外は今の読み取りの器具。傾いた図面は座標が違うので使わない */
+          let ents = null, wet = out.fixtures || [];
+          if (out.wallLayers) {
+            try {
+              const buf = await file.arrayBuffer(); let D;
+              if (/\.dxf$/i.test(file.name)) { let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { t = new TextDecoder('shift_jis').decode(buf); } D = G('KE_parseDXF')(t); }
+              else D = await G('KE_parseJWW')(buf, { blocks: true });
+              G('KE_scaleUnits')(D); ents = D.ents; wet = findFixtures({ ents, layers: out.wallLayers });
+            } catch (e) { console.warn('器具の見分け直しに失敗', e); }
+          }
+          const flat = E.eval('(()=>{const M=rgM(),a=KAKU_rerot([3,7],M);return Math.abs(a[0]-3)+Math.abs(a[1]-7)<0.001})()');
+          E.__kxH = makeHooks({ wet: flat ? wet.filter(x => x && x.b && ['sink', 'slop', 'counter', 'kitchen', 'trough', 'urinal'].includes(x.t)).map(x => ({ t: x.t, b: x.b })) : [] }); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src;
           if (pat.missing.length) console.warn('読み取りの部品に差し込めない決まりがあります', pat.missing);
           E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0,hk=RG.hatch,c0=rgCompute0;try{if(re){RG.hatch=new Set([...(hk||[]),...window.__kxX]);
             rgCompute0=(0,eval)('('+window.__kxSrc+')');
@@ -99,14 +110,10 @@ export async function readWithFixtures(file, opt = {}) {
             W.__kxP2 = null;
             out.v2 = { faces: R2.faces, open: R2.open, off };
             /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
-            if (out.wallLayers) {
+            if (ents) {
               try {
-                const buf = await file.arrayBuffer(); let D;
-                if (/\.dxf$/i.test(file.name)) { let t; try { t = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch (e) { t = new TextDecoder('shift_jis').decode(buf); } D = G('KE_parseDXF')(t); }
-                else D = await G('KE_parseJWW')(buf, { blocks: true });
-                G('KE_scaleUnits')(D);
                 const gone = new Set(off), walls = raw.segs.filter(s => s[4] >= 0 && raw.groups[s[4]].on && !gone.has(s[4]));
-                const fx = findFixtures({ ents: D.ents, layers: out.wallLayers, faces: out.v2.faces, walls });
+                const fx = findFixtures({ ents, layers: out.wallLayers, faces: out.v2.faces, walls });
                 if (fx.length) out.v2.fixtures = fx;
               } catch (e) { console.warn('器具の見分け直しに失敗', e); }
             }

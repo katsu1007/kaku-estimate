@@ -271,3 +271,16 @@ test('階段室・EV は工事の対象外。ほかの部屋の名前もある�
   const A = analyzeAll2({ shapes: true, faces: [sq(1, 0, 4), sq(2, 10, 2), sq(3, 20, 5)], texts: [{ t: '階段室', x: 1, y: 1 }, { t: 'ＥＶ', x: 11, y: 1 }, { t: '階段室', x: 21, y: 1 }, { t: '事務室', x: 23, y: 3 }] });
   assert.equal(A.marks[1].type, 'stair'); assert.equal(A.marks[2].type, 'ev'); assert.equal((A.marks[3] || {}).s, undefined);
 });
+test('PS・EPS と、外の壁ぎわの浅いくぼみは対象外。部屋に囲まれた小さい所は決めない', () => {
+  const R = (i, x, y, w, h) => ({ i, name: '', area: w * h, poly: [[x, y], [x + w, y], [x + w, y + h], [x, y + h]] });
+  const A = analyzeAll2({ shapes: true, texts: [{ t: 'ＥＰＳ', x: 1, y: 11 }, { t: 'PS', x: -0.1, y: 14 }], faces: [R(1, 0, 0, 8, 8), R(2, 8.1, 2, 0.5, 1.6), R(3, 0, 10, 3, 1.5), R(4, 0, 13, 1, 2), R(5, 3.2, 10, 0.6, 1), R(6, 4, 10, 4, 5), R(7, 3.2, 8.2, 0.7, 1.5), R(8, 3.2, 11.2, 0.6, 3)] });
+  assert.equal(A.marks[2].type, 'nook'); assert.equal(A.marks[3].type, 'ps'); assert.equal(A.marks[4].type, 'ps'); assert.equal(A.marks[5].type, 'small'); assert.equal(A.marks[5].s, 'hold');
+});
+test('流しの下：穴の抜けた台も湯沸室に入れる。壁の向こうの倉庫には入れない', () => {
+  const c = 0.05, W = 100, H = 40, lab = new Int32Array(W * H).fill(-2), put = (l, x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) lab[y * W + x] = l; };
+  put(1, 1, 1, 39, 39); put(2, 40, 1, 42, 39); put(3, 43, 8, 55, 32); put(-2, 45, 12, 53, 26); put(4, 46, 13, 52, 25); put(5, 56, 1, 98, 39);   // 倉庫・壁の中・台・流し・湯沸室
+  const cnt = [0, 0, 0, 0, 0, 0], parent = [0, 1, 2, 3, 4, 5]; lab.forEach(l => { if (l > 0) cnt[l]++; });
+  const root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+  makeHooks({ wet: [{ t: 'sink', b: [2.25, 0.6, 2.65, 1.3] }] }).join({ lab, W, H, c, ox: 0, oy: 0, cnt, edge: [0, 150, 80, 116, 36, 160], root, parent, isOut: () => false, texts: [{ t: '倉庫', x: 1, y: 1 }, { t: '湯沸室', x: 4, y: 1 }] });
+  assert.equal(root(3), 5); assert.equal(root(4), 5); assert.equal(root(2), 2); assert.equal(root(1), 1);
+});
