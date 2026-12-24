@@ -375,6 +375,53 @@ export function glassOpenings(faces, open, doors) {
   return open;
 }
 
+/* 扉・窓の真ん中に付いている印の線（16cm〜1.2m。両端がどこにも付いていない・枠の2本線 1.5〜12cm を直角に横切る）。床に切り込みを作るし、
+ * 印の端から見えない線が引かれて部屋が割れる（①の便所）ので外す。枠の長さが、そのまま扉の幅になる（引き戸・親子扉も）。
+ * 戻り [{ i: 線の番号, v: 枠の向き 0横・1縦, a, b: 枠の端, p, q: 枠の線の位置 }]。枠が 2.1〜4.2m の物は wide: true（両開きの玄関と横のガラスなど。印は外さず、開口にしないためだけに使う） */
+export function doorTicks(segs, use = () => true) {
+  const E = new Map(), R = [new Map(), new Map()], K = 0.05, key = (x, y) => x + ',' + y, out = [];
+  segs.forEach((s, i) => { if (!use(s, i)) return;
+    [[s[0], s[1]], [s[2], s[3]]].forEach(([x, y]) => { const k = key(Math.round(x / K), Math.round(y / K)); if (!E.has(k)) E.set(k, []); E.get(k).push([x, y, i]); });
+    [0, 1].forEach(v => { const w = 1 - v, lo = Math.min(s[v], s[v + 2]), hi = Math.max(s[v], s[v + 2]); if (Math.abs(s[w] - s[w + 2]) > 0.004 || hi - lo < 0.25 || hi - lo > 200) return;
+      for (let q = Math.floor(lo); q <= Math.floor(hi); q++) { const k = key(q, Math.floor(s[w])); if (!R[v].has(k)) R[v].set(k, []); R[v].get(k).push([lo, hi, s[w]]); } }); });
+  segs.forEach((s, i) => { if (!use(s, i)) return; [0, 1].forEach(v => { const w = 1 - v, m = s[v], lo = Math.min(s[w], s[w + 2]), hi = Math.max(s[w], s[w + 2]);
+    if (Math.abs(m - s[v + 2]) > 0.004 || hi - lo < 0.16 || hi - lo > 1.2) return;
+    if ([[s[0], s[1]], [s[2], s[3]]].some(([x, y]) => { const X = Math.round(x / K), Y = Math.round(y / K); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if ((E.get(key(X + a, Y + b)) || []).some(e => e[2] !== i && Math.abs(e[0] - x) < 0.02 && Math.abs(e[1] - y) < 0.02)) return true; return false; })) return;
+    const C = []; let bad = false; for (let q = Math.floor(lo - 0.02); q <= Math.floor(hi + 0.02); q++) (R[v].get(key(Math.floor(m), q)) || []).forEach(l => { if (m < l[0] - 0.05 || m > l[1] + 0.05) return;
+      if (Math.abs(l[2] - lo) < 0.01 || Math.abs(l[2] - hi) < 0.01) bad = true; else if (l[2] > lo + 0.04 && l[2] < hi - 0.04) C.push(l); });
+    if (bad || !C.some(x => C.some(y => y[2] - x[2] >= 0.015 && y[2] - x[2] <= 0.12))) return;
+    const mid = l => Math.abs((m - l[0]) / (l[1] - l[0]) - 0.5), best = Math.min(...C.map(mid)); if (best > 0.25) return;
+    const F = C.filter(l => mid(l) < best + 0.03).sort((x, y) => y[1] - y[0] - (x[1] - x[0]))[0], len = F[1] - F[0]; if (len < 0.5 || len > 4.2) return;
+    out.push({ i, v, a: F[0], b: F[1], p: Math.min(...C.map(l => l[2])), q: Math.max(...C.map(l => l[2])), ...(len > 2.1 ? { wide: true } : {}) }); }); });
+  return out;
+}
+
+/* 印の付いた扉（引き戸・親子扉も）を、その幅のドアとして入れる。両側に区画がある所だけ（片方は扉の半分以上、もう片方は7割以上に面している）。重なる開口・短いドアは入れ替える。
+ * 片側だけに区画がある所（外の窓・外の扉）は、窓と見分けが付かないので、窓と同じに扱う＝「扉の無い開口」から外すだけ */
+export function tickDoors(faces, open, ticks) {
+  const r3 = x => Math.round(x * 1000) / 1000;
+  const A = faces.map(f => (f.poly || []).reduce((t, a, k, P) => { const b = P[(k + 1) % P.length]; return t + a[0] * b[1] - b[0] * a[1]; }, 0));
+  ticks.forEach(g => { const { v } = g, w = 1 - v, L = g.b - g.a, hit = { 1: null, '-1': null };
+    faces.forEach((f, fi) => { const P = f.poly || [], S = { 1: null, '-1': null }; P.forEach((a, k) => { const b = P[(k + 1) % P.length]; if (Math.abs(a[w] - b[w]) > 0.02) return;
+      const n = Math.sign((b[v] - a[v]) * A[fi]) * (v ? 1 : -1), d = n > 0 ? g.p - a[w] : a[w] - g.q, lo = Math.max(g.a, Math.min(a[v], b[v])), hi = Math.min(g.b, Math.max(a[v], b[v]));
+      if (d < -(g.q - g.p) - 0.12 || d > 0.42 || hi - lo < 0.04) return; const q = S[n]; if (!q) S[n] = { f, lo, hi, sum: hi - lo, top: hi - lo, at: a[w] }; else { q.lo = Math.min(q.lo, lo); q.hi = Math.max(q.hi, hi); q.sum += hi - lo; if (hi - lo > q.top) { q.top = hi - lo; q.at = a[w]; } } });
+      [1, -1].forEach(n => { if (S[n] && (!hit[n] || S[n].sum > hit[n].sum)) hit[n] = S[n]; }); });
+    const on = ({ lo, hi, at }, n) => r => { if (r.cut || Math.abs(r.a[w] - r.b[w]) > 0.1 || Math.abs((r.a[w] + r.b[w]) / 2 - at) > 0.4 || r.n[w] * n < 0) return false; const c = (r.a[v] + r.b[v]) / 2; return c > lo - 0.05 && c < hi + 0.05; };
+    const R = [hit[1], hit[-1]].map(h => (h ? h.sum / L : 0)), both = !g.wide && Math.min(...R) >= 0.5 && Math.max(...R) >= 0.7;
+    [1, -1].forEach(n => { const h = hit[n]; if (!h) return; const { f, lo, hi, at } = h, pt = x => (v ? [at, x] : [x, at]).map(r3), Q = open[f.i] || [], hits = on(h, n);
+      if (!both) { if ((g.wide || !hit[-n]) && h.sum >= L * 0.7) { const k = Q.filter(r => r.ty === 'd' || !hits(r)); if (k.length) open[f.i] = k; else delete open[f.i]; } return; }
+      if (Q.some(r => r.cut && Math.abs((r.a[w] + r.b[w]) / 2 - at) < 0.4 && Math.min(hi, Math.max(r.a[v], r.b[v])) - Math.max(lo, Math.min(r.a[v], r.b[v])) > 0.1)) return;     // 端から端まで開口にした所（ガラスの自動ドアなど）はそのまま
+      open[f.i] = Q.filter(r => !hits(r)).concat({ ty: 'd', len: Math.round((hi - lo) * 100) / 100, a: pt(lo), b: pt(hi), n: v ? [n, 0] : [0, n], tick: true }); });
+    /* 同じ扉を直角の向きにも見ている時（扉を開いた向きの壁に付いたドア）は、印のある方が正しい */
+    if (both) Object.keys(open).forEach(k => { const keep = open[k].filter(r => !(r.ty === 'd' && !r.tick && Math.abs(r.a[v] - r.b[v]) < 0.05 && Math.abs(r.len - L) < 0.12 && [g.a, g.b].some(e => [r.a, r.b].some(z => Math.abs(z[v] - e) < 0.35 && z[w] > g.p - 0.2 && z[w] < g.q + 0.2)))); if (keep.length) open[k] = keep; else delete open[k]; }); });
+  /* 扉の向こう側（45cm まで）が「扉の無い開口」になっている時は、同じ扉なのでドアにそろえる */
+  const D = Object.values(open).flat().filter(r => r.ty === 'd');
+  Object.values(open).forEach(L => L.forEach(r => { if (r.ty === 'd' || r.cut) return; const v = Math.abs(r.a[0] - r.b[0]) < Math.abs(r.a[1] - r.b[1]) ? 1 : 0, w = 1 - v, lo = Math.min(r.a[v], r.b[v]), hi = Math.max(r.a[v], r.b[v]);
+    if (D.some(d => Math.abs(d.a[w] - d.b[w]) < 0.1 && d.n[w] * r.n[w] < 0 && (d.a[w] - r.a[w]) * r.n[w] > 0 && Math.abs(d.a[w] - r.a[w]) <= 0.45 && Math.min(hi, Math.max(d.a[v], d.b[v])) - Math.max(lo, Math.min(d.a[v], d.b[v])) >= (hi - lo) * 0.7)) r.ty = 'd'; }));
+  Object.values(open).forEach(L => L.forEach(r => { delete r.tick; }));
+  return open;
+}
+
 /* 出入口をふさぐ見えない線を引いてよいか。縦・横（8度以内。端が少しずれた入口もふさぐ）、またはどちらかの端に付いた長い壁（30cm 以上）と平行・直角（3度以内）の時だけ。
  * p・q：線の端 { inc:[{ L, dx, dy }] }、ux・uy：つなぐ向き */
 export function gapOk(p, q, ux, uy) {

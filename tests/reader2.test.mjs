@@ -431,3 +431,24 @@ test('ガラスの自動ドア：割り付けが左右対称で、真ん中に�
   const o = glassOpenings(faces, { 1: [{ ty: 'g', len: 1, a: [3, 0.2], b: [4, 0.2], n: [0, -1] }, { ty: 'd', len: 0.8, a: [4, 1], b: [4, 1.8], n: [1, 0] }] }, G);
   assert.deepEqual(o[1].map(r => [r.ty, r.len]), [['d', 0.8], ['g', 4]]); assert.deepEqual(o[2].map(r => [r.len, r.n]), [[4, [0, 1]]]); assert.equal(o[3], undefined);
 });
+import { doorTicks, tickDoors } from '../js/reader2/lines.js';
+test('扉の真ん中の印：枠の長さを扉の幅にする（引き戸・親子扉）。両側に部屋がある所だけ', () => {
+  const S = [[1, 0, 2.2, 0], [1, 0.03, 2.2, 0.03], [1.4, -0.2, 1.4, 0.25]], T = doorTicks(S); assert.equal(T.length, 1); assert.deepEqual([T[0].i, T[0].v, T[0].a, T[0].b], [2, 0, 1, 2.2]);
+  assert.equal(doorTicks([...S, [1.4, 0.25, 3, 0.25]]).length, 0); assert.equal(doorTicks([S[0], S[2]]).length, 0);
+  const up = { i: 1, poly: [[0, 0.2], [4, 0.2], [4, 3], [0, 3]] }, dn = { i: 2, poly: [[0, -3], [4, -3], [4, -0.1], [0, -0.1]] };
+  const o = tickDoors([up, dn], { 1: [{ ty: 'd', len: 0.8, a: [1.4, 0.2], b: [2.2, 0.2], n: [0, -1] }, { ty: 'g', len: 0.4, a: [1, 0.2], b: [1.4, 0.2], n: [0, -1] }] }, T);
+  assert.deepEqual(o[1].map(r => [r.ty, r.len]), [['d', 1.2]]); assert.deepEqual(o[2].map(r => [r.ty, r.len, r.n]), [['d', 1.2, [0, 1]]]);
+  assert.deepEqual(tickDoors([up], { 1: [{ ty: 'g', len: 1.2, a: [1, 0.2], b: [2.2, 0.2], n: [0, -1] }] }, T), {});
+});
+test('要らない見えない線：同じ部屋の途中のすき間と、柱の間のへこみを床に戻す。窓・扉の枠の手前は戻さない', () => {
+  const run = far => { const W = 104, H = 170, lab = new Int32Array(W * H).fill(-2), line = new Uint8Array(W * H).fill(1), cnt = new Int32Array(6);
+    const box = (l, y0, y1) => { for (let y = y0; y < y1; y++) for (let x = 2; x < 102; x++) { lab[y * W + x] = l; line[y * W + x] = 0; cnt[l]++; } }, seam = y => { for (let x = 2; x < 102; x++) line[y * W + x] = 2; };
+    box(1, 1, 61); seam(61); box(2, 62, 72); seam(72); box(3, 73, 133); seam(133); box(4, 134, 146); box(5, 147, 147 + far);
+    const parent = [0, 1, 2, 1, 4, 5], root = l => { while (parent[l] !== l) l = parent[l]; return l; };
+    makeHooks({}).seam({ lab, W, H, c: 0.02, cnt, root, parent, isOut: l => l === 5, line }); return [root(2), root(4), lab[61 * W + 50], lab[133 * W + 50]]; };
+  const a = run(10); assert.equal(a[0], 1); assert.equal(a[1], 1); assert.ok(a[2] > 0 && a[3] > 0); assert.equal(run(1)[1], 4);
+});
+test('扉：向こう側の「扉の無い開口」はドアにそろえる。離れた所・同じ向きはそのまま', () => {
+  const g = (y, n) => ({ ty: 'g', len: 0.9, a: [0, y], b: [0.9, y], n: [0, n] }), d = { ty: 'd', len: 0.8, a: [0.05, 0], b: [0.85, 0], n: [0, 1] };
+  const o = tickDoors([], { 1: [{ ...d }], 2: [g(0.3, -1)], 3: [g(0.8, -1)], 4: [g(0.3, 1)] }, []); assert.deepEqual([o[2][0].ty, o[3][0].ty, o[4][0].ty], ['d', 'g', 'g']);
+});

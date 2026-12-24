@@ -133,15 +133,45 @@ export function makeHooks({ wet = [], mixed = false, add = [] } = {}) {
       if (mixed) this.passage({ lab, W, H, c, cnt, root, parent, isOut, line, nameOf, not: this.around({ lab, W, H, c, ox, oy, cnt, root, isOut, texts }) });   // 小さいブースを決める前に（割れた便所の片方を、ブースと間違えない）
       this.booth({ lab, W, H, c, ox, oy, cnt, root, parent, isOut, hasDoor, line, texts });
       if (mixed) this.under({ lab, W, H, c, ox, oy, cnt, edge, root, parent, isOut, line, texts, not: this.around({ lab, W, H, c, ox, oy, cnt, root, isOut, texts }) });
+      if (!mixed) this.seam({ lab, W, H, c, cnt, root, parent, isOut, line, not: this.around({ lab, W, H, c, ox, oy, cnt, root, isOut, texts, big: false }) });     // 線の分けられない図面（④）では、外壁の外まわりの輪がつながって、中まで床になる
+    },
+    /* 要らない見えない線を消す：
+     *   ・両側が同じ部屋の細いすき間（部屋の途中に引いた2本の見えない線の間）を、その部屋に入れる
+     *   ・柱と柱の間のへこみ（手前が見えない線、奥 35cm までに壁）を、その部屋に入れる。奥の線のすぐ後ろ（7cm まで）に別の線があるのは窓・扉の枠。枠だけの所は入れない（壁が3割以上・50cm 以上ある時だけ）
+     *   ・両側が同じ部屋になった見えない線のマスを、床に戻す */
+    seam({ lab, W, H, c, cnt, root, parent, isOut, line, not = new Set() }) {
+      if (!line) return;
+      const n = cnt.length, B = Array.from({ length: n }, () => [W, H, -1, -1]), size = new Float64Array(n);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const l = lab[y * W + x]; if (l <= 0) continue; const b = B[l]; if (x < b[0]) b[0] = x; if (y < b[1]) b[1] = y; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; size[root(l)] += c * c; }
+      const room = l => l > 0 && !isOut(l) && !not.has(root(l)) && size[root(l)] >= 2;
+      for (let l = 1; l < n; l++) { if (!cnt[l] || isOut(l) || root(l) !== l || kept.has(l) || size[l] > 2) continue;
+        const b = B[l], w = b[2] - b[0] + 1, h = b[3] - b[1] + 1, hor = w >= h, len = hor ? w : h, dep = hor ? h : w; if (dep * c > 0.8 || len * c < 0.4) continue;
+        const at = (i, j) => { const x = hor ? b[0] + i : b[0] + j, y = hor ? b[1] + j : b[1] + i; return x < 0 || y < 0 || x >= W || y >= H ? -1 : y * W + x; }, same = new Map(), back = new Map(), solid = new Map();
+        /* s 向きに外へ（80cm まで）：見えない線と、その間の細い帯（部屋でない小さい所）を越えた先の部屋。本物の線に当たれば、その後ろ 7cm までに別の線があるか */
+        const side = (i, j, s) => { const far = Math.round(0.8 / c); let k = j + s, g = 0;
+          for (; g <= far; k += s, g++) { const q = at(i, k); if (q < 0) return null; const m = lab[q]; if (m === -2) { if (line[q] !== 2) break; continue; } if (g && room(m)) return { r: root(m), g }; if (!g || m <= 0 || isOut(m) || size[root(m)] > 2 || kept.has(root(m)) || not.has(root(m))) return null; }
+          if (g > far) return null; for (let t = 0; t < 3; t++) { const q = at(i, k); if (q < 0) return null; if (lab[q] !== -2 || line[q] === 2) break; k += s; }
+          for (let t = 0; t < Math.round(0.07 / c); t++) { const q = at(i, k + s * t); if (q < 0) return null; if (line[q] && line[q] !== 2) return { frame: true, g }; }
+          for (let t = Math.round(0.07 / c); t <= Math.round(0.4 / c); t++) { const q = at(i, k + s * t); if (q < 0) return null; if (line[q] && line[q] !== 2) return { wall: true, g }; } return null; };     // 壁は厚みの分だけ後ろにもう1本ある。1本だけの線（開いている所の床の境目など）は壁と見ない
+        for (let i = 0; i < len; i++) { let j0 = -1, j1 = -1; for (let j = 0; j < dep; j++) { const q = at(i, j); if (q >= 0 && lab[q] === l) { if (j0 < 0) j0 = j; j1 = j; } } if (j0 < 0) continue;
+          const u = side(i, j0, -1), d = side(i, j1, 1); if (!u || !d) continue;
+          if (u.r && d.r) { if (u.r === d.r && (j1 - j0 + 1 + u.g + d.g) * c <= 0.8) same.set(u.r, (same.get(u.r) || 0) + 1); } else if ((u.r || d.r) && (j1 - j0 + 1 + u.g + d.g) * c <= 0.42) { const m = u.r || d.r; back.set(m, (back.get(m) || 0) + 1); if (u.wall || d.wall) solid.set(m, (solid.get(m) || 0) + 1); } }
+        const top = m => [...m].sort((p, q) => q[1] - p[1])[0] || [0, 0], S = top(same), A = top(back);
+        const to = S[1] >= len * 0.8 ? S[0] : A[1] >= len * 0.8 && len * c >= 0.9 && solid.get(A[0]) >= Math.max(len * 0.3, 0.5 / c) && dep * c <= 0.38 ? A[0] : 0; if (to) { parent[l] = to; size[to] += size[l]; } }
+      const fill = (N, L, at) => { for (let i = 0; i < N; i++) { let last = 0, from = -1, ok = false; for (let j = 0; j < L; j++) { const k = at(i, j), l = lab[k];
+        if (l === -2) { if (from < 0) { from = j; ok = true; } if (line[k] !== 2) ok = false; continue; }
+        if (l > 0 && last > 0 && from >= 0 && ok && j - from <= 3 && !isOut(l) && !not.has(root(l)) && root(l) === root(last)) for (let t = from; t < j; t++) { const q = at(i, t); lab[q] = last; line[q] = 0; cnt[last]++; }
+        last = l; from = -1; } } };
+      fill(W, H, (x, y) => y * W + x); fill(H, W, (y, x) => y * W + x);
     },
     /* 建物の外まわり・図枠の中など、部屋ではなさそうな所（床をまとめる相手にしない）：100㎡ より大きい／広さの 35% 以上ある別の区画を外枠の中に丸ごと含む／
      * 寸法の数字が3つ以上で 1㎡あたり 0.9 個以上。部屋でも当たることはあるが、その時は「まとめない」だけ */
-    around({ lab, W, H, c, ox = 0, oy = 0, cnt, root, isOut, texts = [] }) {
+    around({ lab, W, H, c, ox = 0, oy = 0, cnt, root, isOut, texts = [], big = true }) {
       const n = cnt.length, R = new Map(), res = new Set(), dims = new Map();
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const l = lab[y * W + x]; if (l <= 0) continue; const k = root(l); let b = R.get(k); if (!b) R.set(k, b = [x, y, x, y, 0]); if (x < b[0]) b[0] = x; if (x > b[2]) b[2] = x; if (y > b[3]) b[3] = y; b[4]++; }
       texts.forEach(t => { if (!/^[\d,]{2,7}$/.test(String(t.t).trim())) return; const X = Math.floor((t.x - ox) / c), Y = Math.floor((t.y - oy) / c), l = X < 0 || Y < 0 || X >= W || Y >= H ? 0 : lab[Y * W + X]; if (l > 0) dims.set(root(l), (dims.get(root(l)) || 0) + 1); });
       const L = [...R].filter(([k, b]) => k < n && !isOut(k) && b[4] * c * c >= 0.8);
-      L.forEach(([k, a]) => { const A = a[4] * c * c, d = dims.get(k) || 0; if (A > 100 || d >= 3 && d / A >= 0.9 || L.some(([j, b]) => j !== k && b[4] >= a[4] * 0.35 && b[0] > a[0] && b[1] > a[1] && b[2] < a[2] && b[3] < a[3])) res.add(k); });
+      L.forEach(([k, a]) => { const A = a[4] * c * c, d = dims.get(k) || 0; if (big && A > 100 || d >= 3 && d / A >= 0.9 || L.some(([j, b]) => j !== k && b[4] >= a[4] * 0.35 && b[0] > a[0] && b[1] > a[1] && b[2] < a[2] && b[3] < a[3])) res.add(k); });
       return res;
     },
     /* 扉の無い広い通り抜けで分かれた床を、1つの部屋に戻す（線の分けられない図面だけ）。見えない線だけで仕切られた長さが 1.2m 以上、
