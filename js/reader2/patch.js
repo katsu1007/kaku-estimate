@@ -37,11 +37,12 @@ export function patchSource(src, hooks = HOOKS) {
 
 const WET = /湯沸|給湯|便所|トイレ|洗面|化粧|手洗|厨房|キッチン|台所|WC|SK/i;
 /* wet：[{ t, b: [x0, y0, x1, y1] }, …]（m。流し・洗面台・SK・小便器） */
-export function makeHooks({ wet = [], mixed = false } = {}) {
+export function makeHooks({ wet = [], mixed = false, add = [] } = {}) {
   let tilted = [], size = null, cell = new Map(), kept = new Set();
   return {
     /* 10m のマスに分けてつながったかたまりを作り、線の数が全体の 0.5% より少ないかたまりを外す。外して広さが半分より小さくなる時だけ */
-    trim(segs) {
+    trim(segs) { this.trimFar(segs); add.forEach(s => segs.push([s[0], s[1], s[2], s[3], 0])); },     // add：「工事対象外」の囲いを切り分ける線（lines.js の exclZones）
+    trimFar(segs) {
       const S = 10, m = new Map(), k = (a, b) => a + ',' + b, put = (x, y) => { const q = k(Math.floor(x / S), Math.floor(y / S)); m.set(q, (m.get(q) || 0) + 1); return q; };
       const at = segs.map(s => { const n = Math.max(1, Math.ceil(Math.hypot(s[2] - s[0], s[3] - s[1]) / S)), r = []; for (let i = 0; i <= n; i++) r.push(put(s[0] + (s[2] - s[0]) * i / n, s[1] + (s[3] - s[1]) * i / n)); return r; });
       const id = new Map(); let n = 0; m.forEach((_, q0) => { if (id.has(q0)) return; const st = [q0]; id.set(q0, ++n); while (st.length) { const [a, b] = st.pop().split(',').map(Number); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const q = k(a + i, b + j); if (m.has(q) && !id.has(q)) { id.set(q, n); st.push(q); } } } });

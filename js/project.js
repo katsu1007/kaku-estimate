@@ -815,7 +815,7 @@ function stepRooms(ctx) {
       view = planView(body.querySelector('#dwgView'), p.drawing.plan, {
         selected: () => sel, owner, fixtures: fxList, bg: p.drawing.bg && p.sketch && p.sketch.img ? { ...p.sketch.img, s: p.drawing.bg.s } : null, fixSel: () => (mode === 'fix' ? fsel : -1), mode: () => mode, fixG: p.drawing.fixG || '', fixGd: p.drawing.fixGd || '',
         marks: () => r2marks(),
-        onTap: i => { if (sel.has(i)) sel.delete(i); else { sel.add(i); const m = r2marks() && (r2marks()[i] || r2marks()[String(i)]); if (m) toast((['stair', 'ev', 'ps', 'nook'].includes(m.type) ? '工事の対象外の区画です：' : m.s === 'out' ? '部屋ではないと見ている区画です：' : '決めきれない区画です：') + m.why + '。部屋にする時は、このまま選んで進められます', { ms: 7000 }); } paintSel(); },
+        onTap: i => { if (sel.has(i)) sel.delete(i); else { sel.add(i); const m = r2marks() && (r2marks()[i] || r2marks()[String(i)]); if (m) toast((['stair', 'ev', 'ps', 'nook', 'excl'].includes(m.type) ? '工事の対象外の区画です：' : m.s === 'out' ? '部屋ではないと見ている区画です：' : '決めきれない区画です：') + m.why + '。部屋にする時は、このまま選んで進められます', { ms: 7000 }); } paintSel(); },
         onDragStart: (x, y, sc) => dragStart(x, y, sc),
         /* 虫めがねの吸い付き：測る・カッター・壁の範囲・照明の置き場所で、線の端や線の上に吸い付く */
         snap: (x, y, sc) => (mode === 'meas' || mode === 'cut' || (mode === 'wall' && wway === 'range')) ? snapPt(p.drawing.plan, x, y, sc * 16) : [x, y],
@@ -930,8 +930,8 @@ function stepRooms(ctx) {
            * 開口が周りの3割以上になる区画は、形が合っていないと見て、扉の無い開口を引かない（分からない物を引かない。ドアは残す） */
           const op2 = {}; let drop = 0;
           Object.keys(res.v2.open || {}).forEach(k => { const f = P2.faces.find(x => String(x.i) === k), runs = res.v2.open[k], g = runs.filter(r => r.ty !== 'd').reduce((t, r) => t + r.len, 0);
-            const keep = f && g >= (Number(f.peri) || 0) * 0.3 ? (drop++, runs.filter(r => r.ty === 'd')) : runs; if (keep.length) op2[k] = keep; });
-          p.drawing.v2 = { faces: P2.faces, ...(res.v2.fixtures ? { fixtures: res.v2.fixtures } : {}), open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.v2.fixtures || res.fixtures || [], doors: res.doorList || [], shapes: true }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
+            const cutL = runs.filter(r => r.cut).reduce((t, r) => t + r.len, 0), keep = f && g - cutL >= (Number(f.peri) || 0) * 0.3 ? (drop++, runs.filter(r => r.ty === 'd' || r.cut)) : runs; if (keep.length) op2[k] = keep; });
+          p.drawing.v2 = { faces: P2.faces, ...(res.v2.fixtures ? { fixtures: res.v2.fixtures } : {}), open: op2, openDrop: drop, roles: res.roles || {}, analysis: analyzeFrame({ segs: res.longSegs && res.longSegs.length ? res.longSegs : res.plan.segs, faces: P2.faces, texts: res.texts || [], fixtures: res.v2.fixtures || res.fixtures || [], doors: res.doorList || [], shapes: true, zones: res.v2.zones || [] }) }; } catch (e2) { console.warn('探し直した区画の解析に失敗', e2); } }
         sel.clear(); touch(p); draw();
         toast(`区画を ${res.plan.faces.length} 個${cad ? `、器具を ${res.fixtures.filter(x => x.t !== 'other').length} 個` : ''}見つけました`);
       } catch (err) {

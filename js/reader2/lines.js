@@ -95,7 +95,7 @@ export function groupRoles(input) {
 
 /* 壁のまとまりだけを残した図面で、外した線の中から間仕切り壁だけを拾い戻す（改修で新しく作る間仕切りは、元の壁と別のレイヤー・色で描いてあることが多い）。
  * 間仕切り：3〜13cm 離れて並ぶ、長さがそろった縦・横の2本線（60cm 以上）で、両端とも、残した線（壁・建具）か、別の間仕切りの端に付いている物。
- * つながった間仕切りが、残した線に2か所以上で付いている時だけ（机・棚の2本線は壁から壁へ渡らないので当たらない）。戻りは線の番号
+ * つながった間仕切りの一番長い所が 1m 以上で、残した線に2か所以上で付いている時だけ（机・棚の2本線は壁から壁へ渡らないので当たらない）。戻りは線の番号
  *   segs [[x1, y1, x2, y2, まとまりの番号], …]（m）、kept 残した線か(線)、from 拾い戻してよい線か(線) */
 export const furniture = o => o.n >= 700 && o.mean < 0.12;      // 家具だらけのまとまり（細かい線がたくさん）。置き型のパーテーション（FZR：1735H など）が入っているので、間仕切りを拾わない
 export function partitionLines(segs, kept, from) {
@@ -118,14 +118,19 @@ export function partitionLines(segs, kept, from) {
   const along = p => { const u = p.hor ? 0 : 1, w = 1 - u, by = new Map(), r = p.hor ? [p.a, p.lo - 0.15, p.b, p.hi + 0.15] : [p.lo - 0.15, p.a, p.hi + 0.15, p.b];
     for (let a = Math.floor(r[0]); a <= Math.floor(r[2]); a++) for (let b = Math.floor(r[1]); b <= Math.floor(r[3]); b++) (cell.get(key(a, b)) || []).forEach(i => { const s = segs[i]; if (Math.abs(s[w] - s[w + 2]) > 0.004 || s[w] < p.lo - 0.15 || s[w] > p.hi + 0.15) return; const c = Math.min(p.b, Math.max(s[u], s[u + 2])) - Math.max(p.a, Math.min(s[u], s[u + 2])); if (c > 0) by.set(i, c); });
     const at = new Map(); by.forEach((c, i) => { const k = Math.round(segs[i][w] * 50); at.set(k, (at.get(k) || 0) + c); }); return [...at.values()].some(c => c >= (p.b - p.a) * 0.7); };
-  for (let i = P.length - 1; i >= 0; i--) if (along(P[i])) P.splice(i, 1);
+  /* 木目・棚板など：まわり 30cm に、平行な線（拾い戻す候補の線だけ数える。点線は入れない）が6本以上並ぶ物も間仕切りにしない（テーブルの木目を壁と拾ったことがある） */
+  const N = [[], []]; segs.forEach(s => { if (kept(s) || !from(s)) return; const w = Math.abs(s[2] - s[0]), h = Math.abs(s[3] - s[1]); if (Math.max(w, h) < 0.25 || Math.min(w, h) > 0.004) return; N[w > h ? 0 : 1].push(w > h ? [s[1], Math.min(s[0], s[2]), Math.max(s[0], s[2])] : [s[0], Math.min(s[1], s[3]), Math.max(s[1], s[3])]); });
+  N.forEach(q => q.sort((a, b) => a[0] - b[0]));
+  const grain = p => { const Q = N[p.hor ? 0 : 1], at = new Set(); let lo = 0, hi = Q.length; while (lo < hi) { const m = (lo + hi) >> 1; if (Q[m][0] < p.lo - 0.3) lo = m + 1; else hi = m; }
+    for (let i = lo; i < Q.length && Q[i][0] <= p.hi + 0.3; i++) if (Math.min(p.b, Q[i][2]) - Math.max(p.a, Q[i][1]) > 0.2) at.add(Math.round(Q[i][0] * 100)); return at.size >= 6; };
+  for (let i = P.length - 1; i >= 0; i--) if (along(P[i]) || grain(P[i])) P.splice(i, 1);
   P.forEach(p => { p.end = [p.a, p.b].map(v => { const r = rect(p, v); return { wall: onWall(r), to: [] , r }; }); });
   P.forEach(p => p.end.forEach(e => { P.forEach(q => { if (q !== p && !q.l.some(i => p.l.includes(i)) && hit(e.r, full(q))) e.to.push(q); }); }));
   let live = new Set(P);
   for (let go = true; go;) { go = false; live.forEach(p => { if (!p.end.every(e => e.wall || e.to.some(q => live.has(q)))) { live.delete(p); go = true; } }); }
   const out = new Set(), seen = new Set();
   live.forEach(p => { if (seen.has(p)) return; const st = [p], C = []; seen.add(p); while (st.length) { const q = st.pop(); C.push(q); live.forEach(o => { if (!seen.has(o) && (q.end.some(e => e.to.includes(o)) || o.end.some(e => e.to.includes(q)))) { seen.add(o); st.push(o); } }); }
-    if (C.reduce((n, q) => n + q.end.filter(e => e.wall).length, 0) >= 2) C.forEach(q => q.l.forEach(i => out.add(i))); });
+    if (Math.max(...C.map(q => q.b - q.a)) >= 1 && C.reduce((n, q) => n + q.end.filter(e => e.wall).length, 0) >= 2) C.forEach(q => q.l.forEach(i => out.add(i))); });
   return [...out];
 }
 
@@ -214,6 +219,67 @@ export function lampMarks(segs) {
     }
   });
   return [...out];
+}
+
+/* 「工事対象外」と書いてある囲い（かつが決めた・2026-12-24：どの図面でも㎡から外す）：大きい×印（斜めの線2本。点線でもよい）の中に、その字がある所。
+ * 戻り：[{ box: [x0, y0, x1, y1], cut: [[x1, y1, x2, y2], …] }]。box はすぐ外のカーテンなどの線（35cm 以内）まで広げる。cut は、壁が無い辺（部屋を切り分ける線。両端は近くの壁まで延ばす）
+ *   segs [[x1, y1, x2, y2, …], …]（m。点線も入れる）、texts [{ t, x, y }]、kept 壁として使っている線か(線, 番号) */
+export const EXCL_RE = /^(本?工事)?対象外(部分|範囲|エリア)?$|^(本?工事)(範囲|区域)外$/;
+export const isExcl = t => { const n = String(t).normalize('NFKC').replace(/\s+/g, ''); return EXCL_RE.test(n) || /^[^※*は]{1,12}内工事対象外$/.test(n); };
+export function exclZones(segs, texts, kept) {
+  const T = texts.filter(t => isExcl(t.t)); if (!T.length) return [];
+  const D = [], A = [[], []];
+  segs.forEach((s, i) => { const x0 = Math.min(s[0], s[2]), x1 = Math.max(s[0], s[2]), y0 = Math.min(s[1], s[3]), y1 = Math.max(s[1], s[3]), w = x1 - x0, h = y1 - y0;
+    if (w >= 0.8 && h >= 0.8) D.push({ b: [x0, y0, x1, y1], up: (s[2] - s[0]) * (s[3] - s[1]) > 0 });
+    else if (Math.max(w, h) >= 0.1 && Math.min(w, h) <= 0.004) A[w > h ? 0 : 1].push(w > h ? { at: s[1], a: x0, b: x1, k: kept(s, i) } : { at: s[0], a: y0, b: y1, k: kept(s, i) }); });
+  /* 同じ向きの線が、a〜b のどれだけを覆うか */
+  const cover = (L, a, b) => { const v = L.map(q => [Math.max(a, q.a), Math.min(b, q.b)]).filter(q => q[1] > q[0]).sort((p, q) => p[0] - q[0]); let t = 0, e = a; v.forEach(([p, q]) => { if (q > e) { t += q - Math.max(p, e); e = q; } }); return t / (b - a); };
+  const out = [];
+  T.forEach(t => {
+    if (out.some(z => t.x > z.box[0] && t.x < z.box[2] && t.y > z.box[1] && t.y < z.box[3])) return;
+    const N = D.filter(d => t.x > d.b[0] - 0.3 && t.x < d.b[2] && t.y > d.b[1] - 0.3 && t.y < d.b[3]); let best = null;
+    N.forEach(p => { if (p.up) N.forEach(q => { if (q.up) return; const ar = b => (b[2] - b[0]) * (b[3] - b[1]), w = Math.min(p.b[2], q.b[2]) - Math.max(p.b[0], q.b[0]), h = Math.min(p.b[3], q.b[3]) - Math.max(p.b[1], q.b[1]), u = [Math.min(p.b[0], q.b[0]), Math.min(p.b[1], q.b[1]), Math.max(p.b[2], q.b[2]), Math.max(p.b[3], q.b[3])];
+      if (w <= 0 || h <= 0 || w * h < ar(u) * 0.6) return; if (!best || ar(u) < ar(best)) best = u; }); });
+    if (!best) return;
+    const box = best.slice(), cut = [], side = k => { const v = k % 2 ? 0 : 1; return { v, a: box[v ? 1 : 0], b: box[v ? 3 : 2], out: k < 2 ? -1 : 1 }; };   // k：0 左・1 下・2 右・3 上
+    for (let k = 0; k < 4; k++) { const { v, a, b, out: o } = side(k), base = best[k]; [...new Set(A[v].filter(q => (q.at - base) * o > 0.01 && (q.at - base) * o <= 0.35).map(q => q.at))].forEach(at => { if ((at - box[k]) * o > 0 && cover(A[v].filter(q => Math.abs(q.at - at) < 0.01), a, b) >= 0.7) box[k] = at; }); }
+    for (let k = 0; k < 4; k++) { const { v, a, b } = side(k), at = box[k];
+      if (cover(A[v].filter(q => q.k && Math.abs(q.at - at) <= 0.35 || q.k && Math.abs(q.at - best[k]) <= 0.35), a, b) >= 0.5) continue;
+      /* 端を、直角の壁の線に当たる所まで延ばす（60cm まで。もう当たっていれば延ばさない） */
+      const W = A[1 - v].filter(q => q.k && q.a <= at + 0.02 && q.b >= at - 0.02).map(q => q.at), end = (p, d) => { const n = W.filter(w => (w - p) * d >= -0.05 && (w - p) * d <= 0.6).sort((x, y) => (x - y) * d)[0]; return n === undefined ? p : n; };
+      const p = end(a, -1), q = end(b, 1); cut.push(v ? [at, p, at, q] : [p, at, q, at]); }
+    if (cut.length) out.push({ box, cut });
+  });
+  return out;
+}
+
+/* 切り分けた所（exclZones の cut）は壁ではないので、区画の辺のうち cut に重なる所を「扉の無い開口」にする（壁の㎡・巾木から引く）。同じ所の今までの開口は入れ替える
+ *   faces [{ i, poly }]、open { 区画の i: [{ ty, len, a, b, n }] }。open を書き換えて返す */
+export function cutOpenings(faces, open, cuts) {
+  const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; };
+  const r3 = v => Math.round(v * 1000) / 1000;
+  faces.forEach(f => { const P = f.poly || [], add = []; P.forEach((a, k) => { const b = P[(k + 1) % P.length]; cuts.forEach(s => {
+    const v = Math.abs(s[0] - s[2]) < Math.abs(s[1] - s[3]) ? 1 : 0, w = 1 - v; if (Math.abs(a[w] - b[w]) > 0.01 || Math.abs(a[w] - s[w]) > 0.08) return;
+    const p = Math.max(Math.min(a[v], b[v]), Math.min(s[v], s[v + 2])), q = Math.min(Math.max(a[v], b[v]), Math.max(s[v], s[v + 2])); if (q - p < 0.1) return;
+    const at = (x, d) => v ? [a[w] + d, x] : [x, a[w] + d], m = (p + q) / 2, o = pip(...at(m, 0.05), P) ? -1 : 1; add.push({ ty: 'g', cut: true, len: Math.round((q - p) * 100) / 100, a: at(p, 0).map(r3), b: at(q, 0).map(r3), n: v ? [o, 0] : [0, o] }); }); });
+    if (!add.length) return;
+    const on = r => { const x = (r.a[0] + r.b[0]) / 2, y = (r.a[1] + r.b[1]) / 2; return add.some(c => x >= Math.min(c.a[0], c.b[0]) - 0.08 && x <= Math.max(c.a[0], c.b[0]) + 0.08 && y >= Math.min(c.a[1], c.b[1]) - 0.08 && y <= Math.max(c.a[1], c.b[1]) + 0.08); };
+    open[f.i] = (open[f.i] || []).filter(r => r.ty === 'd' || !on(r)).concat(add); });
+  return open;
+}
+
+/* 拾い戻した間仕切り壁（partitionLines）がある所は「扉の無い開口」ではない：平行で 20cm 以内に間仕切りの線がある分を、開口から取る（残りが 30cm 未満なら消す）。
+ * 前のKAKUの調べ方は、拾い戻した線を壁と知らないので、間仕切りの所を開口と見てしまう。open を書き換えて返す */
+export function coverOpenings(open, lines) {
+  const r3 = v => Math.round(v * 1000) / 1000;
+  Object.keys(open).forEach(k => { open[k] = open[k].flatMap(r => {
+    if (r.ty === 'd' || r.cut) return [r];
+    const v = Math.abs(r.a[0] - r.b[0]) < Math.abs(r.a[1] - r.b[1]) ? 1 : 0, w = 1 - v, a = Math.min(r.a[v], r.b[v]), b = Math.max(r.a[v], r.b[v]), at = r.a[w];
+    const L = lines.filter(s => Math.abs(s[w] - s[w + 2]) <= 0.004 && Math.abs(s[w] - at) <= 0.2).map(s => [Math.max(a, Math.min(s[v], s[v + 2]) - 0.03), Math.min(b, Math.max(s[v], s[v + 2]) + 0.03)]).filter(q => q[1] - q[0] > 0.1).sort((p, q) => p[0] - q[0]);
+    if (!L.length) return [r]; const free = []; let e = a; L.forEach(([p, q]) => { if (p > e) free.push([e, p]); e = Math.max(e, q); }); if (b > e) free.push([e, b]);
+    const P = x => (v ? [at, x] : [x, at]).map(r3); return free.filter(q => q[1] - q[0] >= 0.3).map(([p, q]) => ({ ...r, len: Math.round((q - p) * 100) / 100, a: P(p), b: P(q) })); });
+    if (!open[k].length) delete open[k]; });
+  return open;
 }
 
 /* 出入口をふさぐ見えない線を引いてよいか。縦・横（8度以内。端が少しずれた入口もふさぐ）、またはどちらかの端に付いた長い壁（30cm 以上）と平行・直角（3度以内）の時だけ。

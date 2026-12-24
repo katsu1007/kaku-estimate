@@ -4,7 +4,7 @@
  * 前のKAKUの保存場所には、作業用の案件と図面を残さない（読み終わったら消す）。 */
 
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
-import { crossMarks, lampMarks, partitionLines, capLines } from './reader2/lines.js';
+import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
 import { findFixtures } from './reader2/fixtures.js';
 
@@ -83,7 +83,7 @@ export async function readWithFixtures(file, opt = {}) {
         if (out.wallLayers && off.length) {
           const gone0 = new Set(off), other = new Set(out.wallOther || []);
           const kept = s => s[4] >= 0 && raw.groups[s[4]].on && !gone0.has(s[4]), from = s => other.has(s[4]);
-          back = partitionLines(raw.segs, kept, from); { const b0 = new Set(back); back.push(...capLines(raw.segs, (s, i) => kept(s) || b0.has(i), from)); }
+          back = partitionLines(raw.segs, kept, from); { const b0 = new Set(back); if (back.length) back.push(...capLines(raw.segs, (s, i) => kept(s) || b0.has(i), from)); }
           if (back.length) { const bs = new Set(back), bg = new Set(back.map(i => raw.segs[i][4])); off = off.filter(i => !bg.has(i)); raw.segs.forEach((s, i) => { if (bg.has(s[4]) && !bs.has(i)) hide.push(i); }); }
         }
         {
@@ -102,7 +102,9 @@ export async function readWithFixtures(file, opt = {}) {
             } catch (e) { console.warn('器具の見分け直しに失敗', e); }
           }
           const flat = E.eval('(()=>{const M=rgM(),a=KAKU_rerot([3,7],M);return Math.abs(a[0]-3)+Math.abs(a[1]-7)<0.001})()');
-          E.__kxH = makeHooks({ mixed: !out.wallLayers, wet: flat ? wet.filter(x => x && x.b && ['sink', 'slop', 'counter', 'kitchen', 'trough', 'urinal'].includes(x.t)).map(x => ({ t: x.t, b: x.b })) : [] }); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src; const pat2 = patchOuter(E.eval('rgCompute.toString()')); E.__kxSrc2 = pat2.src; pat.missing.push(...pat2.missing);
+          /* 「工事対象外」と書いてある囲いを、部屋から切り分ける */
+          const goneZ = new Set(off), hideZ = new Set(hide), zones = flat && off.length ? exclZones(raw.segs, out.texts || [], (s, i) => s[4] >= 0 && raw.groups[s[4]].on && !goneZ.has(s[4]) && !hideZ.has(i)) : [];
+          E.__kxH = makeHooks({ add: zones.flatMap(z => z.cut), mixed: !out.wallLayers, wet: flat ? wet.filter(x => x && x.b && ['sink', 'slop', 'counter', 'kitchen', 'trough', 'urinal'].includes(x.t)).map(x => ({ t: x.t, b: x.b })) : [] }); const pat = patchSource(E.eval('rgCompute0.toString()')); E.__kxSrc = pat.src; const pat2 = patchOuter(E.eval('rgCompute.toString()')); E.__kxSrc2 = pat2.src; pat.missing.push(...pat2.missing);
           if (pat.missing.length) console.warn('読み取りの部品に差し込めない決まりがあります', pat.missing);
           E.eval(`(()=>{const keep=RG.groups.map(g=>g.on),fp=window.rgFacePoly,re=window.__kxOff.length>0,hk=RG.hatch,c0=rgCompute0,c1=rgCompute;try{if(re){RG.hatch=new Set([...(hk||[]),...window.__kxX]);
             rgCompute0=(0,eval)('('+window.__kxSrc+')');rgCompute=(0,eval)('('+window.__kxSrc2+')');
@@ -116,7 +118,8 @@ export async function readWithFixtures(file, opt = {}) {
               Object.keys(O).forEach(k=>{open[k]=O[k].map(r=>({ty:r.ty,len:Math.round(r.len*100)/100,a:r.a.map(q),b:r.b.map(q),n:r.n.map(q)}))});
               return JSON.stringify({open,faces:P.faces.map(f=>({i:f.i,name:f.name||'',area:f.area,peri:f.peri,ch:f.ch||0,poly:f.poly.map(p=>[q(p[0]),q(p[1])])}))})})()`));
             W.__kxP2 = null;
-            out.v2 = { faces: R2.faces, open: R2.open, off };
+            if (back.length && flat) coverOpenings(R2.open, back.map(i => raw.segs[i]));
+            out.v2 = { faces: R2.faces, open: zones.length ? cutOpenings(R2.faces, R2.open, zones.flatMap(z => z.cut)) : R2.open, off, zones: zones.map(z => z.box) };
             /* 壁のまとまりだけを使うと決めた図面（opt.regroup が out.wallLayers を入れた時）は、器具も形で見分け直す */
             if (ents) {
               try {

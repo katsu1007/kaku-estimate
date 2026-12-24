@@ -8,6 +8,7 @@
  *   text { total, joined, parts, kinds }：文字の数、つないだ数、種類ごとの数 */
 import { STAIR_RE } from './patch.js';
 import { analyze as analyzeFrame } from './frame.js';
+import { isExcl } from './lines.js';
 import { joinTexts, classify, equipment, titleInfo } from './text.js';
 
 export const VER = 2;
@@ -32,7 +33,7 @@ export function shapeMarks(faces, marks = {}) {
   return out;
 }
 
-export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false } = {}) {
+export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], doors = [], shapes = false, zones = [] } = {}) {
   const J = joinTexts(texts);
   const A = analyzeFrame({ segs, faces, texts: J.texts, fixtures, doors });
   if (shapes) { const M = shapeMarks(faces, A.marks);
@@ -77,6 +78,13 @@ export function analyzeAll({ segs = [], faces = [], texts = [], fixtures = [], d
       if (!m) return; const k = A.marks[m.f.i].type;
       A.marks[q.f.i] = { s: 'out', type: k, why: 'ほかの階の同じ場所が' + { stair: '階段室', ev: 'エレベーター', ps: 'PS・EPS' }[k] + 'です（工事の対象外にしています）' }; A.stats.out++; A.stats[k] = (A.stats[k] || 0) + 1;
     });
+  }
+  /* 「工事対象外」と書いてある囲い（かつが決めた・2026-12-24。どの図面でも）：切り分けた囲い（zones）の中の区画と、その字がある、ほかの部屋の名前も天井高も無い区画 */
+  if (shapes) {
+    const P = faces.filter(f => f && f.poly && f.poly.length >= 3).slice().sort((a, b) => a.area - b.area), put = f => { const m = A.marks[f.i] || {}; if (m.s === 'out') return; if (m.s === 'hold') { A.stats.hold--; if (m.type === 'small') A.stats.small--; }
+      A.marks[f.i] = { s: 'out', type: 'excl', why: '図面に「工事対象外」と書いてあります' }; A.stats.out++; A.stats.excl = (A.stats.excl || 0) + 1; };
+    P.forEach(f => { const xs = f.poly.map(q => q[0]), ys = f.poly.map(q => q[1]), e = 0.15; if (zones.some(z => Math.min(...xs) >= z[0] - e && Math.min(...ys) >= z[1] - e && Math.max(...xs) <= z[2] + e && Math.max(...ys) <= z[3] + e)) put(f); });
+    texts.forEach(t => { if (!isExcl(t.t)) return; const f = P.find(q => pip(t.x, t.y, q.poly)); if (!f || (A.marks[f.i] || {}).s === 'out' || f.name || J.texts.some(q => (classify(q.t) === 'room' && !isExcl(q.t) || /^CH[=:≒]*[\d,]{4,5}$/i.test(String(q.t).normalize('NFKC').replace(/\s+/g, ''))) && pip(q.x, q.y, f.poly))) return; put(f); });
   }
   const kinds = {}; J.texts.forEach(t => { const k = classify(t.t); kinds[k] = (kinds[k] || 0) + 1; });
   /* 名前の提案：印の無い・名前の無い区画に、部屋らしい文字が直に（中の小さい区画に入らずに）1〜2種類あれば */

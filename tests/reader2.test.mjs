@@ -366,10 +366,26 @@ test('間仕切りの拾い戻し：壁から壁へ渡る2本線だけ。机の2
   const wall = [[0, 0, 10, 0, 0], [0, 6, 10, 6, 0], [0, 0, 0, 6, 0], [10, 0, 10, 6, 0]];
   const ok = [[4, 0.02, 4, 3, 1], [4.06, 0.02, 4.06, 2.94, 1], [4.06, 2.94, 9.98, 2.94, 1], [4, 3, 9.98, 3, 1]];                 // 角で曲がって壁へ届く仕切り
   const ng = [[1, 2, 3, 2, 1], [1, 2.05, 3, 2.05, 1], [0.02, 4, 2, 4, 1], [0.02, 4.06, 2, 4.06, 1], [0.02, 5.85, 9.98, 5.85, 1], [0.02, 5.92, 9.98, 5.92, 1], [7, 0.02, 7, 2.9, 1]];
+  const table = Array.from({ length: 9 }, (_, i) => [8 + i * 0.07, 0.02, 8 + i * 0.07, 5.98, 1]);       // 壁から壁まである木目
+  assert.deepEqual(partitionLines([...wall, ...table], s => s[4] === 0, s => s[4] === 1), []);
   assert.deepEqual(partitionLines([...wall, ...ok, ...ng], s => s[4] === 0, s => s[4] === 1).sort((a, b) => a - b), [4, 5, 6, 7]);
 });
 test('壁の端をふさぐ短い線：残した線の端と端をつなぐ物だけ拾い戻す', () => {
   const S = [[0, 0, 0, 3, 0], [0.15, 0, 0.15, 3, 0], [-0.01, 3, 0.16, 3, 1], [0, 1.5, 0.15, 1.5, 1], [0.15, 3, 0.3, 3, 1], [2, 2, 2.2, 2, 1], [5, 0, 5, 1, 0], [5.05, 0, 5.05, 1, 0], [5, 1, 5.05, 1, 1]];
   assert.ok(furniture({ n: 15432, mean: 0.09 }) && !furniture({ n: 55, mean: 0.31 }));
   assert.deepEqual(capLines(S, s => s[4] === 0, s => s[4] === 1), [2]);
+});
+import { exclZones, cutOpenings, isExcl } from '../js/reader2/lines.js';
+test('「工事対象外」の囲い：×印の中に字がある所だけ切り分ける。字だけ・×印だけ・注意書きでは切らない', () => {
+  const wall = [[0, 0, 10, 0], [10, 0, 10, 8], [10, 8, 0, 8], [0, 8, 0, 0]], X = [[6, 0, 10, 5], [6, 5, 10, 0], [5.8, 0, 5.8, 5.2], [5.8, 5.2, 10, 5.2]], S = [...wall, ...X], k = (s, i) => i < 4;
+  const z = exclZones(S, [{ t: '工事対象外', x: 7.5, y: 2 }], k); assert.equal(z.length, 1); assert.deepEqual(z[0].box, [5.8, 0, 10, 5.2]); assert.deepEqual(z[0].cut, [[5.8, 0, 5.8, 5.2], [5.8, 5.2, 10, 5.2]]);
+  assert.equal(exclZones(S, [{ t: '工事対象外', x: 2, y: 6 }], k).length, 0); assert.equal(exclZones(S, [{ t: 'AC', x: 7.5, y: 2 }], k).length, 0);
+  assert.ok(isExcl('ﾋﾞﾆﾙｶｰﾃﾝ内工事対象外')); assert.ok(!isExcl('※ﾋﾞﾆﾙｶｰﾃﾝ内部は工事対象外')); assert.ok(!isExcl('工事'));
+  const open = cutOpenings([{ i: 1, poly: [[0, 0], [5.78, 0], [5.78, 5.22], [10, 5.22], [10, 8], [0, 8]] }], { 1: [{ ty: 'd', len: 0.8, a: [0, 1], b: [0, 1.8], n: [-1, 0] }, { ty: 'g', len: 5, a: [5.8, 0], b: [5.8, 5], n: [1, 0] }] }, z[0].cut)[1];
+  assert.equal(open.length, 3); assert.ok(Math.abs(open.filter(r => r.ty === 'g').reduce((t, r) => t + r.len, 0) - 9.4) < 0.1); assert.deepEqual(open.find(r => r.cut && r.n[0]).n, [1, 0]);
+});
+import { coverOpenings } from '../js/reader2/lines.js';
+test('間仕切りがある所は開口にしない：重なる分だけ取る。ドア・カーテンの所はそのまま', () => {
+  const o = coverOpenings({ 1: [{ ty: 'g', len: 5, a: [3, 0], b: [3, 5], n: [1, 0] }, { ty: 'd', len: 0.8, a: [3, 1], b: [3, 1.8], n: [1, 0] }, { ty: 'g', cut: true, len: 2, a: [3, 0], b: [3, 2], n: [1, 0] }], 2: [{ ty: 'g', len: 1, a: [3.1, 1], b: [3.1, 2], n: [-1, 0] }] }, [[2.95, 0, 2.95, 3]]);
+  assert.deepEqual(o[1].map(r => [r.ty, r.len]), [['g', 1.97], ['d', 0.8], ['g', 2]]); assert.equal(o[2], undefined);
 });
