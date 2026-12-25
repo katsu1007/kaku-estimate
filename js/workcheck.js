@@ -62,8 +62,12 @@ export function workChecks(project, opt = DEFAULTS) {
   fx.forEach(x => { cnt[x.t] = (cnt[x.t] || 0) + 1; });
   if (cnt.unknown) add('fxUnknown', 'warn', `図面に「判定保留」の器具が ${cnt.unknown} 個あります。図面で種類を決めてください。`, { step: 2 });
   Object.keys(FIX).forEach(t => {
-    if (!cnt[t]) return;
     const [label, words] = FIX[t];
+    if (!cnt[t]) {     // 前に図面から入れた行が、今の図面に無い器具のまま残っている（図面を読み直した・種類を直した時）。器具を読んでいない図面では言わない
+      const old = d.fixtures ? lines.filter(l => l.fromFix === t) : [];
+      if (old.length) add('fxOld:' + t, 'warn', `今の図面に${label}はありませんが、前に図面から入れた行が ${old.length} 行残っています（${old[0].name}）。要らなければ行を消してください。`, { step: 3, lineId: old[0].id });
+      return;
+    }
     const mine = lines.filter(l => l.fromFix === t || words.some(w => (l.name || '').includes(w)) && !(t === 'toilet' && (l.name || '').includes('小便器')));
     if (!mine.length) { add('fx:' + t, 'warn', `図面に${label}が ${cnt[t]} 個ありますが、見積もりに${label}の行がありません。「器具を明細に入れる」で入れられます。`, { step: 2 }); return; }
     const tagged = lines.filter(l => l.fromFix === t && l.kind !== 'labor');

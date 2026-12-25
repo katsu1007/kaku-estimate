@@ -80,7 +80,7 @@ export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } 
 
 /* 器具と同じレイヤーに区画の線を引いた図面の直し（今までの読み取りの器具にも使う）。
  * 線で囲んだ便所のブースは、囲みの線と中の便器がひとまとまりになって、「浴槽」と数えられたり、何も数えられずに消えたりする。
- * 囲みの線を外してもう一度見分け、囲みの中から便器が出てきた時だけ、1つずつ差し替える（本物の浴槽や、ほかの器具はそのまま残す）。
+ * 囲みの線を外してもう一度見分け、線に囲まれていた・触れていた器具だけ、1つずつ差し替える（本物の浴槽や、ほかの器具はそのまま残す）。
  * build：前のKAKUの器具の見分け（KF_build）。ents は mm、faces は m */
 export function rebuildBooths(ents, faces, first, build) {
   if (!first || !first.fx) return first;
@@ -105,7 +105,7 @@ export function rebuildBooths(ents, faces, first, build) {
   const left = ents.flatMap((e, i) => { const c = byE.get(i); if (!c) return [e]; if (e.k === 'line') return [];
     const n = e.pts.length, out = []; for (let j = 0; j < (e.closed ? n : n - 1); j++) if (!c.has(j)) out.push({ k: 'line', ly: e.ly, a: e.pts[j], b: e.pts[(j + 1) % n], dash: e.dash }); return out; }), next = build(left);
   if (!next || !next.fx) return first;
-  /* 便器の3方以上に、外した線があるか（真ん中から 1.8m まで） */
+  /* 器具の3方以上に、外した線があるか（真ん中から 1.8m まで） */
   const boxed = x => { const c = [(x.b[0] + x.b[2]) / 2, (x.b[1] + x.b[3]) / 2], d = new Set();
     cutS.forEach(q => { if (q.ly !== (x.ly || '')) return; const o = q.v ? c[1] : c[0], g = q.at - (q.v ? c[0] : c[1]); if (o > q.lo && o < q.hi && Math.abs(g) <= 1.8 && Math.abs(g) > 0.1) d.add((q.v ? 'v' : 'h') + (g > 0)); }); return d.size >= 3; };
   /* 便器は先が丸いので、手前の角が2つとも空く。流しの槽（四角と排水口）は4つの角が埋まるので、便器にしない */
@@ -115,10 +115,17 @@ export function rebuildBooths(ents, faces, first, build) {
     return on.some((v, i) => !v && !on[(i + 1) % 4]); };
   const MIS = /^(bath|slop|unknown)$/;     // 囲みと一緒に見て、便器を見間違えることがある種類
   const over = (a, b) => Math.min(a.b[2], b.b[2]) - Math.max(a.b[0], b.b[0]) > 0.02 && Math.min(a.b[3], b.b[3]) - Math.max(a.b[1], b.b[1]) > 0.02;
-  const swap = (o, x) => MIS.test(o.t) || o.t !== 'toilet' && o.b[0] >= x.b[0] - 0.03 && o.b[1] >= x.b[1] - 0.03 && o.b[2] <= x.b[2] + 0.03 && o.b[3] <= x.b[3] + 0.03;     // 便器の中にすっぽり入る物は、便器の一部（タンクの手洗いなど）
-  const wc = next.fx.filter(x => x.t === 'toilet' && boxed(x) && round(x) && first.fx.every(o => !over(o, x) || swap(o, x))); if (!wc.length) return first;
-  /* 囲みに巻き込まれたほかの器具：前に何も無かった所の SK・小便器・洗面台は足す。同じ種類が重なる時は、囲みを外した方の形を使う */
-  const kept = first.fx.filter(o => !wc.some(x => over(o, x) && swap(o, x))), more = next.fx.filter(x => /^(slop|urinal|counter|sink)$/.test(x.t) && boxed(x) && !wc.some(o => over(o, x)) && kept.every(o => !over(o, x) || o.t === x.t));
-  const fx = [...kept.filter(o => !more.some(x => over(o, x))), ...wc, ...more].map((x, i) => ({ ...x, id: 'f' + (i + 1) }));
+  const area = b => (b[2] - b[0]) * (b[3] - b[1]);
+  /* 差し替えてよい組：浴槽などと見間違えた便器／便器の中にすっぽり入る物（タンクの手洗いなど）／囲みごと浴槽と見られた、ずっと小さい SK・洗面台・小便器（本物の浴槽の内側の線は、浴槽とほぼ同じ大きさ） */
+  const swap = (o, x) => x.t === 'toilet' ? MIS.test(o.t) || o.t !== 'toilet' && o.b[0] >= x.b[0] - 0.03 && o.b[1] >= x.b[1] - 0.03 && o.b[2] <= x.b[2] + 0.03 && o.b[3] <= x.b[3] + 0.03 : o.t === 'bath' && area(x.b) <= area(o.b) * 0.6;
+  /* 外した線が触れていた物（線でほかの物とつながって、見分けられなくなっていた） */
+  const touched = x => cutS.some(q => q.ly === (x.ly || '') && (q.v ? q.at > x.b[0] - 0.03 && q.at < x.b[2] + 0.03 && q.lo < x.b[3] && q.hi > x.b[1] : q.at > x.b[1] - 0.03 && q.at < x.b[3] + 0.03 && q.lo < x.b[2] && q.hi > x.b[0]));
+  /* 確かな差し替え：囲まれていた便器と、浴槽と見られていた囲みの中の物。これがあった図面だけ、ほかの巻き込まれた物も足す（洗面台は家具と形が似ているので、囲まれていた時だけ） */
+  const KIND = /^(slop|urinal|counter|sink)$/, free = x => first.fx.every(o => !over(o, x) || swap(o, x));
+  const sure = next.fx.filter(x => free(x) && (x.t === 'toilet' ? boxed(x) && round(x) : KIND.test(x.t) && boxed(x) && first.fx.some(o => over(o, x)))); if (!sure.length) return first;
+  const add = [...sure, ...next.fx.filter(x => !sure.includes(x) && KIND.test(x.t) && free(x) && !sure.some(o => over(o, x)) && (boxed(x) || x.t !== 'counter' && touched(x)))];
+  /* 同じ種類が重なる時は、囲みを外した方の形を使う */
+  const kept = first.fx.filter(o => !add.some(x => over(o, x))), same = next.fx.filter(x => KIND.test(x.t) && boxed(x) && !add.includes(x) && !add.some(o => over(o, x)) && kept.some(o => over(o, x)) && kept.every(o => !over(o, x) || o.t === x.t));
+  const fx = [...kept.filter(o => !same.some(x => over(o, x))), ...add, ...same].map((x, i) => ({ ...x, id: 'f' + (i + 1) }));
   return { ...first, fx };     // 図に薄く描く線などは、元の図面のまま
 }

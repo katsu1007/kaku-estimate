@@ -257,7 +257,7 @@ function drawingCard(p) {
     <div id="dwgView"></div>
     <div class="addbar" style="margin-top:10px" id="dwgBar"></div>
     <div id="dwgDemo"></div>
-    <div id="dwgFix">${fixSummary(d)}</div>${elecRow(p)}
+    <div id="dwgFix">${fixSummary(d, p.lines)}</div>${elecRow(p)}
     <details class="more"><summary>区画の一覧から選ぶ（図面で押しにくい小さい区画など）</summary><div class="facelist" id="dwgFaces"></div></details>
     ${r2row(d)}
     <div class="small muted" id="dwgStatus" style="margin-top:6px"></div></div>`;
@@ -294,9 +294,9 @@ function r2row(d) {
     <span class="small muted">${any ? `図枠 ${st.frames}・表 ${st.tables} を見つけました。部屋ではない・対象外と見た区画 ${st.out}・決めきれない区画 ${st.hold}` : st.frames ? `図枠 ${st.frames} を見つけました。印を付ける区画はありませんでした` : '図枠・表は見つかりませんでした（今までの読み取りと同じです）'}${on && any ? '。灰色＝部屋ではない・対象外、点線＝決めきれない。タップすると理由が出ます' : ''}${r2lines(d, on)}${r2more(A, on)}</span></div>`;
 }
 
-function fixSummary(d) {
+function fixSummary(d, lines = []) {
   const fx = d.fixtures || [];
-  if (!fx.length) return d.fixtures ? '<div class="small muted" style="margin-top:8px">器具は見つかりませんでした。</div>' : '';
+  if (!fx.length) return !d.fixtures ? '' : `<div class="row" style="margin-top:8px"><span class="small muted">器具は見つかりませんでした。</span>${lines.some(l => l.fromFix) ? `<span class="spacer"></span><button class="btn sm primary" data-act="fixLines">${icon('list')}前に入れた器具の行を見直す</button>` : ''}</div>`;
   const c = {}; fx.forEach(x => { c[x.t] = (c[x.t] || 0) + 1; });
   return `<div class="row" style="margin-top:12px;padding-top:12px;border-top:1px solid var(--line)"><b class="small">図面の器具</b>
     ${Object.entries(c).map(([t, n]) => `<span class="pill ${t === 'unknown' ? 'warn' : t === 'other' ? '' : 'info'}">${esc(FIX_NAMES[t] || t)} ${n}</span>`).join('')}
@@ -311,6 +311,12 @@ function fixLinesDialog(p, after) {
   const c = {}; fx.forEach(x => { c[x.t] = (c[x.t] || 0) + 1; });
   const items = masterItems();
   const types = Object.keys(c).filter(t => FIX_ITEMS[t]);
+  /* 前に図面から入れた行のうち、今の図面にもう無い種類（図面を読み直した・種類を直した時）。黙って残すと、金額に入ったままになる */
+  const gone = p.lines.filter(l => l.fromFix && !types.includes(l.fromFix));
+  const goneBox = !gone.length ? '' : `<div class="card" style="padding:12px;margin-bottom:10px;border-color:var(--warn)" data-gone><b class="small">今の図面に無い器具の行を消します</b>
+      <div class="small muted" style="margin:4px 0 8px">前に図面から入れた行ですが、今の図面には同じ種類の器具がありません。</div>
+      ${gone.map(l => `<div class="small">・${esc(l.name)} ${esc(String(l.qty ?? ''))}${esc(l.unit || '')}</div>`).join('')}
+      <label class="row small" style="margin-top:8px;gap:8px"><input type="checkbox" id="fxKeep">消さずに残す</label></div>`;
   const opts2 = (t, kind, def) => {
     const words = FIX_WORDS[t] || [];
     const list = items.filter(i => words.some(w => i.name.includes(w)) && (kind === 'labor' ? i.kind === 'labor' : i.kind !== 'labor'));
@@ -322,7 +328,7 @@ function fixLinesDialog(p, after) {
   const codeOfType = t => modelFor(t, eq);
   const m = modal({
     title: '図面の器具を明細に入れる', wide: true,
-    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}</p>
+    body: `<p class="small muted" style="margin-top:0">種類ごとに、入れる品目と数を確かめてください。前に入れた器具の行は入れ直します。${skip ? `「判定保留」「器具ではない」の ${skip} 個は入れません。` : ''}</p>${goneBox}
       <div class="grid" style="gap:10px">${types.map(t => `<div class="card" style="padding:12px" data-ft="${t}"><div class="row" style="margin-bottom:8px"><b>${esc(FIX_NAMES[t])}</b><span class="pill info">図面で ${c[t]} 個</span>${bowlNote(fx, t) ? `<span class="pill info">うち ${bowlNote(fx, t)}</span>` : ''}${codeOfType(t) ? `<span class="pill ok">図面の品番 ${esc(codeOfType(t))}</span>` : ''}</div>
         <div class="grid g3"><label class="f">本体<select class="in" data-k="body">${opts2(t, 'mat', FIX_ITEMS[t][0])}</select></label>
         <label class="f">取付の手間<select class="in" data-k="labor">${opts2(t, 'labor', FIX_ITEMS[t][1])}</select></label>
@@ -330,7 +336,8 @@ function fixLinesDialog(p, after) {
     foot: `<button class="btn" data-close>やめる</button><button class="btn primary" id="fxGo">明細に入れる</button>`
   });
   $('#fxGo', m.el).onclick = () => {
-    let added = 0;
+    let added = 0, cut = 0;
+    if (gone.length && !$('#fxKeep', m.el).checked) { cut = gone.length; p.lines = p.lines.filter(l => !gone.includes(l)); }
     $$('[data-ft]', m.el).forEach(row => {
       const t = row.dataset.ft, n = Number($('[data-k=n]', row).value) || 0;
       p.lines = p.lines.filter(l => l.fromFix !== t);
@@ -344,7 +351,8 @@ function fixLinesDialog(p, after) {
       });
     });
     touch(p); m.close(); after && after();
-    toast(added ? `器具の行を ${added} 行入れました（③工事で確かめてください）` : '入れる行がありませんでした');
+    const did = [added && `${added} 行入れ`, cut && `${cut} 行消し`].filter(Boolean).join('、');
+    toast(did ? `器具の行を ${did}ました（③工事で確かめてください）` : '入れる行がありませんでした');
   };
 }
 
@@ -582,7 +590,7 @@ function stepRooms(ctx) {
     $$('#dwgMode button', body).forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
     if (view) { view.paint(); view.overlay(demoOverlay() + placeOverlay() + (mode === 'meas' || addAt ? measOverlay() : '')); }
     const demoBox = body.querySelector('#dwgDemo'); if (demoBox) demoBox.innerHTML = demoList();
-    const fxBox = body.querySelector('#dwgFix'); if (fxBox) fxBox.innerHTML = fixSummary(p.drawing);
+    const fxBox = body.querySelector('#dwgFix'); if (fxBox) fxBox.innerHTML = fixSummary(p.drawing, p.lines);
     if (mode !== 'room') {
       const bar = body.querySelector('#dwgBar');
       if (mode === 'wall') {

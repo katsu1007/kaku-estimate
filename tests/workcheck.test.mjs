@@ -54,6 +54,17 @@ test('図面の器具：行が無い・数が合わない・判定保留', () =>
   assert.ok(!keys(p).includes('fxN:toilet'));
 });
 
+test('図面を読み直して無くなった器具の行が残っていたら知らせる', () => {
+  const p = base();
+  p.lines.push({ id: 'b1', name: 'ユニットバス 1616', kind: 'mat', price: 550000, qty: 11, fromFix: 'bath' });
+  p.drawing = { fixtures: [{ t: 'toilet' }] };
+  const c = openChecks(p).find(x => x.key === 'fxOld:bath'); assert.equal(c.level, 'warn'); assert.equal(c.lineId, 'b1');
+  p.drawing.fixtures = []; assert.ok(keys(p).includes('fxOld:bath'));     // 器具が1つも無い図面でも言う
+  p.drawing.fixtures = null; assert.ok(!keys(p).includes('fxOld:bath'));     // 器具を読んでいない図面では分からない
+  p.drawing.fixtures = [{ t: 'bath' }]; assert.ok(!keys(p).includes('fxOld:bath'));
+  p.drawing.fixtures = []; delete p.lines.find(l => l.id === 'b1').fromFix; assert.ok(!keys(p).includes('fxOld:bath'));     // 自分で入れた行には言わない
+});
+
 test('小便器の行だけでは、便器の行があるとは見ない', () => {
   const p = base();
   p.drawing = { fixtures: [{ t: 'toilet' }, { t: 'urinal' }] };
