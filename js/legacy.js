@@ -8,7 +8,7 @@ import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings
 import { facePoly } from './reader2/outline.js';
 import { findFixtures, rebuildBooths } from './reader2/fixtures.js';
 
-/* 線で囲んだ便所のブースを「浴槽」と数えた時だけ、囲みの線を外して見分け直す（裏で動かす読み取りの中だけ。前のKAKUのファイルは変えない） */
+/* 線で囲んだ便所のブースの中の便器を、囲みの線を外して見分け直す（裏で動かす読み取りの中だけ。前のKAKUのファイルは変えない） */
 function wrapBuild(W) {
   try {
     W.__kxBuild0 = W.eval('KF_build');

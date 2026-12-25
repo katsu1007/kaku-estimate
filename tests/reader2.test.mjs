@@ -452,12 +452,21 @@ test('扉：向こう側の「扉の無い開口」はドアにそろえる。�
   const g = (y, n) => ({ ty: 'g', len: 0.9, a: [0, y], b: [0.9, y], n: [0, n] }), d = { ty: 'd', len: 0.8, a: [0.05, 0], b: [0.85, 0], n: [0, 1] };
   const o = tickDoors([], { 1: [{ ...d }], 2: [g(0.3, -1)], 3: [g(0.8, -1)], 4: [g(0.3, 1)] }, []); assert.deepEqual([o[2][0].ty, o[3][0].ty, o[4][0].ty], ['d', 'g', 'g']);
 });
-test('器具：線で囲んだブースを浴槽と数えた時だけ、囲みの線を外して見分け直す', () => {
-  const L = (a, b, ly = 'A') => ({ k: 'line', ly, a, b }), box = [L([0, 0], [880, 0]), L([880, 0], [880, 1400]), L([880, 1400], [0, 1400]), L([0, 1400], [0, 0])], wc = [L([200, 100], [600, 100]), L([600, 100], [600, 800])];
-  const first = { g: 'もとの線', fx: [{ t: 'bath', b: [0, 0, 0.88, 1.4], ly: 'A' }] }, seen = [];
-  const toilet = E => { seen.push(E.length); return { g: 'x', fx: [{ t: 'toilet', b: [0.2, 0.1, 0.6, 0.8] }] }; };
-  const r = rebuildBooths([...box, ...wc, L([0, 0], [880, 0], 'B')], [], first, toilet); assert.equal(seen[0], 3); assert.equal(r.fx[0].t, 'toilet'); assert.equal(r.g, 'もとの線');
-  assert.equal(rebuildBooths([...box, ...wc], [], first, () => ({ fx: [{ t: 'sink', b: [0.2, 0.1, 0.6, 0.8] }] })), first);     // 便器が出てこなければ、本物の浴槽かもしれないのでそのまま
-  assert.equal(rebuildBooths([...box, ...wc], [], first, () => ({ fx: [{ t: 'toilet', b: [5, 5, 5.4, 5.7] }] })), first);     // 浴槽の外の便器は理由にならない
-  const none = { fx: [{ t: 'toilet', b: [0, 0, 0.4, 0.7] }] }; assert.equal(rebuildBooths(box, [], none, () => assert.fail()), none);     // 浴槽が無い図面は見分け直さない
+test('器具：囲みの線を外すと出てくる便器だけ、1つずつ差し替える', () => {
+  const L = (a, b, ly = 'A') => ({ k: 'line', ly, a, b }), at = (x, w = 880, h = 1400, ly = 'A') => [L([x, 0], [x + w, 0], ly), L([x + w, 0], [x + w, h], ly), L([x + w, h], [x, h], ly), L([x, h], [x, 0], ly)];
+  const wc = [L([200, 100], [600, 100]), L([600, 100], [600, 500])], T = x => ({ t: 'toilet', b: [x + 0.2, 0.1, x + 0.6, 0.8], ly: 'A' }), tub = { t: 'bath', b: [0, 0, 0.88, 1.4], ly: 'A' }, real = { t: 'bath', b: [9, 0, 9.8, 1.5], ly: 'A' };
+  const first = { g: 'もとの線', fx: [tub, real] }, seen = [], toilet = E => { seen.push(E.length); return { g: 'x', fx: [T(0)] }; }, ts = r => r.fx.map(x => x.t).join();
+  const r = rebuildBooths([...at(0), ...wc, L([0, 0], [880, 0], 'B')], [], first, toilet);
+  assert.equal(ts(r), 'bath,toilet'); assert.equal(r.fx[0].b[0], 9); assert.equal(r.g, 'もとの線'); assert.ok(seen[0] >= 2 && seen[0] <= 3);     // 離れた所の本物の浴槽は、見分け直しで出てこなくても残す
+  assert.equal(new Set(r.fx.map(x => x.id)).size, 2);
+  /* 浴槽とも出ずに消えていた、幅の広いブース（線・閉じた形のどちらでも） */
+  const none = { fx: [] }, T2 = () => ({ fx: [T(0.2)] });
+  assert.equal(ts(rebuildBooths([...at(0, 1200, 1600), ...wc], [], none, T2)), 'toilet');
+  assert.equal(ts(rebuildBooths([{ k: 'poly', closed: true, ly: 'A', pts: [[0, 0], [1200, 0], [1200, 1600], [0, 1600]] }, ...wc], [], none, T2)), 'toilet');
+  /* 四角い流しの槽（角が全部埋まる）は、便器と出ても使わない */
+  const sq = [[400, 100], [800, 100], [800, 800], [400, 800]]; assert.equal(rebuildBooths([...at(0, 1200, 1600), { k: 'poly', closed: true, ly: 'A', pts: sq }], [], none, T2), none);
+  /* 便器が出てこない・囲みの外の便器・囲みが無い図面は、そのまま */
+  assert.equal(rebuildBooths([...at(0), ...wc], [], first, () => ({ fx: [{ t: 'sink', b: [0.2, 0.1, 0.6, 0.8], ly: 'A' }] })), first);
+  assert.equal(rebuildBooths([...at(0), ...wc], [], first, () => ({ fx: [{ ...T(5) }] })), first);
+  assert.equal(rebuildBooths(wc, [], none, () => assert.fail()), none);
 });
