@@ -198,7 +198,7 @@ test('探し直した区画の印：外まわりの輪と細い帯は保留。�
 /* 壁のまとまり・区画の形・器具の形（0530 の図面で見つけた原因ごとの確かめ。図面そのものは入れない） */
 import { wallOnly } from '../js/reader2/lines.js';
 import { tidyLoop } from '../js/reader2/outline.js';
-import { findFixtures } from '../js/reader2/fixtures.js';
+import { findFixtures, rebuildBooths } from '../js/reader2/fixtures.js';
 const wallSet = () => {
   const segs = [];
   for (let i = 0; i < 12; i++) segs.push([0, i * 3, 4, i * 3, 0], [0, i * 3 + 0.1, 4, i * 3 + 0.1, 0]);      // 0：2本線の壁
@@ -451,4 +451,13 @@ test('要らない見えない線：同じ部屋の途中のすき間と、柱�
 test('扉：向こう側の「扉の無い開口」はドアにそろえる。離れた所・同じ向きはそのまま', () => {
   const g = (y, n) => ({ ty: 'g', len: 0.9, a: [0, y], b: [0.9, y], n: [0, n] }), d = { ty: 'd', len: 0.8, a: [0.05, 0], b: [0.85, 0], n: [0, 1] };
   const o = tickDoors([], { 1: [{ ...d }], 2: [g(0.3, -1)], 3: [g(0.8, -1)], 4: [g(0.3, 1)] }, []); assert.deepEqual([o[2][0].ty, o[3][0].ty, o[4][0].ty], ['d', 'g', 'g']);
+});
+test('器具：線で囲んだブースを浴槽と数えた時だけ、囲みの線を外して見分け直す', () => {
+  const L = (a, b, ly = 'A') => ({ k: 'line', ly, a, b }), box = [L([0, 0], [880, 0]), L([880, 0], [880, 1400]), L([880, 1400], [0, 1400]), L([0, 1400], [0, 0])], wc = [L([200, 100], [600, 100]), L([600, 100], [600, 800])];
+  const first = { g: 'もとの線', fx: [{ t: 'bath', b: [0, 0, 0.88, 1.4], ly: 'A' }] }, seen = [];
+  const toilet = E => { seen.push(E.length); return { g: 'x', fx: [{ t: 'toilet', b: [0.2, 0.1, 0.6, 0.8] }] }; };
+  const r = rebuildBooths([...box, ...wc, L([0, 0], [880, 0], 'B')], [], first, toilet); assert.equal(seen[0], 3); assert.equal(r.fx[0].t, 'toilet'); assert.equal(r.g, 'もとの線');
+  assert.equal(rebuildBooths([...box, ...wc], [], first, () => ({ fx: [{ t: 'sink', b: [0.2, 0.1, 0.6, 0.8] }] })), first);     // 便器が出てこなければ、本物の浴槽かもしれないのでそのまま
+  assert.equal(rebuildBooths([...box, ...wc], [], first, () => ({ fx: [{ t: 'toilet', b: [5, 5, 5.4, 5.7] }] })), first);     // 浴槽の外の便器は理由にならない
+  const none = { fx: [{ t: 'toilet', b: [0, 0, 0.4, 0.7] }] }; assert.equal(rebuildBooths(box, [], none, () => assert.fail()), none);     // 浴槽が無い図面は見分け直さない
 });

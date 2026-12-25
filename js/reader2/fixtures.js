@@ -77,3 +77,29 @@ export function findFixtures({ ents = [], layers = [], faces = [], walls = [] } 
     return { t: ok ? o.t : 'unknown', b: o.b, back: backOf(o.t, o.b), out: o.out, ...(o.bowls ? { bowls: o.bowls } : {}) };
   });
 }
+
+/* 器具と同じレイヤーに区画の線を引いた図面の直し（今までの読み取りの器具にも使う）。
+ * 線で囲んだ便所のブースは、囲みの線と中の便器がひとまとまりになって「浴槽」と数えられる。幅 90cm までの浴槽の中に便器が入ることはないので、
+ * 囲みの線を外して見分け直し、浴槽の中から便器が出てきた時だけ、見分け直した方を使う（それ以外の図面の結果は変わらない）。
+ * build：前のKAKUの器具の見分け（KF_build）。ents は mm、faces は m */
+export function rebuildBooths(ents, faces, first, build) {
+  const tubs = (first && first.fx || []).filter(x => x.t === 'bath'); if (!tubs.length) return first;
+  const ly = new Set(tubs.map(x => x.ly)), E = [];
+  const edge = (a, b) => { const v = Math.abs(a[0] - b[0]) < 0.01, h = Math.abs(a[1] - b[1]) < 0.01; if (v !== h) E.push({ v, at: v ? a[0] : a[1], lo: Math.min(a[v ? 1 : 0], b[v ? 1 : 0]), hi: Math.max(a[v ? 1 : 0], b[v ? 1 : 0]) }); };
+  const ring = P => P.forEach((q, i) => edge(q, P[(i + 1) % P.length]));
+  tubs.forEach(x => ring([[x.b[0], x.b[1]], [x.b[2], x.b[1]], [x.b[2], x.b[3]], [x.b[0], x.b[3]]])); (faces || []).forEach(f => ring(f.poly));
+  /* 囲みの線：60cm 以上のまっすぐな線で、浴槽と見た四角か区画の辺に、長さの8割以上が重なる物 */
+  const along = (a, b) => { const v = Math.abs(a[0] - b[0]) < 10, h = Math.abs(a[1] - b[1]) < 10; if (v === h) return false;
+    const at = (v ? a[0] : a[1]) / 1000, lo = Math.min(a[v ? 1 : 0], b[v ? 1 : 0]) / 1000, hi = Math.max(a[v ? 1 : 0], b[v ? 1 : 0]) / 1000; if (hi - lo < 0.6) return false;
+    return E.some(e => e.v === v && Math.abs(e.at - at) <= 0.03 && Math.min(hi, e.hi + 0.03) - Math.max(lo, e.lo - 0.03) >= (hi - lo) * 0.8); };
+  const cut = ents.flatMap(e => { if (!ly.has(e.ly || '')) return [e];
+    if (e.k === 'line') return along(e.a, e.b) ? [] : [e];
+    if (e.k !== 'poly' || e.bul || !e.pts || e.pts.length > 12) return [e];
+    const P = e.closed ? [...e.pts, e.pts[0]] : e.pts, S = P.slice(1).map((q, i) => [P[i], q]), keep = S.filter(q => !along(q[0], q[1]));
+    return keep.length === S.length ? [e] : keep.map(q => ({ k: 'line', ly: e.ly, a: q[0], b: q[1], dash: e.dash })); });
+  if (cut.length === ents.length) return first;
+  const next = build(cut); if (!next || !next.fx) return first;
+  const inside = x => { const cx = (x.b[0] + x.b[2]) / 2, cy = (x.b[1] + x.b[3]) / 2; return tubs.some(t => cx > t.b[0] && cx < t.b[2] && cy > t.b[1] && cy < t.b[3]); };
+  if (!next.fx.some(x => x.t === 'toilet' && inside(x))) return first;
+  return { ...next, hits: first.hits, match: first.match, g: first.g, gd: first.gd };     // 図に薄く描く線（g・gd）は、元の図面のまま
+}

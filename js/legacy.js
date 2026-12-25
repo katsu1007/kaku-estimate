@@ -6,7 +6,16 @@
 import { patchSource, patchOuter, makeHooks } from './reader2/patch.js';
 import { crossMarks, lampMarks, partitionLines, capLines, exclZones, cutOpenings, coverOpenings, stairPaths, leaderLines, doorLeaves, glassDoors, glassOpenings, doorTicks, tickDoors } from './reader2/lines.js';
 import { facePoly } from './reader2/outline.js';
-import { findFixtures } from './reader2/fixtures.js';
+import { findFixtures, rebuildBooths } from './reader2/fixtures.js';
+
+/* 線で囲んだ便所のブースを「浴槽」と数えた時だけ、囲みの線を外して見分け直す（裏で動かす読み取りの中だけ。前のKAKUのファイルは変えない） */
+function wrapBuild(W) {
+  try {
+    W.__kxBuild0 = W.eval('KF_build');
+    W.__kxBuild = (ents, P, fac, roles) => { const first = W.__kxBuild0(ents, P, fac, roles); try { return rebuildBooths(ents, P && P.faces, first, e => W.__kxBuild0(e, P, fac, roles)); } catch (e) { console.warn('器具の見分け直しに失敗', e); return first; } };
+    W.eval('KF_build=window.__kxBuild');
+  } catch (e) { console.warn('器具の見分け直しを用意できませんでした', e); }
+}
 
 let readerPromise = null;
 export function getReader() {
@@ -22,7 +31,8 @@ export function getReader() {
       try {
         const W = f.contentWindow;
         const ef = W && W.document && W.document.getElementById('engineFrame');
-        if (ef && ef.contentWindow && ef.contentWindow.KakuEngine && typeof W.runDrawingImport === 'function') { clearInterval(t); resolve(W); return; }
+        /* 部品が最後まで開いてから使う（遅い端末では、途中で始めると後ろの方の部品がまだ無い） */
+        if (ef && ef.contentWindow && ef.contentWindow.KakuEngine && typeof W.runDrawingImport === 'function' && W.document.readyState !== 'loading' && W.eval('typeof KF_build') === 'function') { clearInterval(t); wrapBuild(W); resolve(W); return; }
       } catch (e) { clearInterval(t); readerPromise = null; reject(new Error('器具の読み取りの部品を開けませんでした：' + e.message)); return; }
       if (++n > 300) { clearInterval(t); readerPromise = null; reject(new Error('器具の読み取りの部品が起動しませんでした')); }
     }, 100);
